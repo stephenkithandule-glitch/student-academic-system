@@ -4423,7 +4423,7 @@ if page == "Dashboard":
             ax2.tick_params(axis='x', colors='gray')
             ax2.tick_params(axis='y', colors='gray')
             st.pyplot(fig2)
-                    st.markdown("<br>", unsafe_allow_html=True)
+            st.markdown("<br>", unsafe_allow_html=True)
 
         # 6. Quick Actions
         st.markdown("#### ⚡ Quick Actions")
