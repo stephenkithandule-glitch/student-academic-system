@@ -3677,15 +3677,34 @@ def login_screen():
 
             # 1. Define 'user' by trying the OLD authentication first
             user = authenticate_user(username, password, client=_school_client)
-            
-            # 2. If OLD fails, try the NEW ERP authentication
+                        # 2. If OLD fails, try the NEW ERP authentication
             if not user:
                 try:
-                    # Query the NEW users table using the school's database client
+                    # Query the NEW users table
                     result = _school_client.table("users").select("*").eq("username", username).execute()
                     
                     if result.data:
+                        st.success("✅ DEBUG: Found user in NEW ERP table!")
                         user_record = result.data[0]
+                        st.write(f"DB Role: {user_record.get('role')} | DB Hash: {user_record.get('password_hash')[:10]}...")
+                        
+                        # Check the bcrypt hash
+                        if verify_password(password, user_record.get("password_hash", "")):
+                            st.success("✅ DEBUG: Password matched!")
+                            
+                            # Map to old format
+                            user = {
+                                "username": user_record["username"],
+                                "role": user_record.get("role", "admin"), 
+                                "student_name": "ERP Test Admin",
+                                "password": user_record.get("password_hash", "")
+                            }
+                        else:
+                            st.error("❌ DEBUG: Password mismatch!")
+                    else:
+                        st.error("❌ DEBUG: User not found in NEW ERP table either!")
+                except Exception as e:
+                    st.error(f"❌ DEBUG: ERP Database error: {e}")
                         # Check the bcrypt hash
                         if verify_password(password, user_record.get("password_hash", "")):
                             # Create the 'user' dictionary so the rest of your code works
