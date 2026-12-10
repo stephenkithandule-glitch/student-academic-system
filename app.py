@@ -4291,173 +4291,170 @@ if page == "My Dashboard":
 # ============================================================
 
 if page == "Dashboard":
-    # --- NEW ERP DASHBOARD TOGGLE ---
+    # 1. The CSS Styles
+    st.markdown("""
+    <style>
+    .header-banner {
+        background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white;
+        display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;
+    }
+    .avatar-circle {
+        background: #3B82F6; width: 48px; height: 48px; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center;
+        font-weight: bold; color: white; font-size: 18px;
+    }
+    .kpi-card {
+        padding: 20px; border-radius: 12px; color: white;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px;
+    }
+    .kpi-green  { background: #10B981; }
+    .kpi-red    { background: #EF4444; }
+    .kpi-blue   { background: #3B82F6; }
+    .kpi-purple { background: #8B5CF6; }
+    .kpi-value  { font-size: 26px; font-weight: bold; margin-top: 5px; }
+    .kpi-label  { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; }
+    .kpi-delta  { font-size: 12px; margin-top: 5px; }
+    </style>
+    """, unsafe_allow_html=True)
+
+    # 2. The Header Banner
+    st.markdown(f"""
+    <div class="header-banner">
+        <div>
+            <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
+            <div style="font-size:14px; opacity:0.8; margin-top:5px;">"Knowledge is Power"</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:15px;">
+            <div style="text-align:right;">
+                <div style="font-weight:bold; font-size:14px;">Principal</div>
+                <div style="font-size:12px; opacity:0.8;">{st.session_state.get('username', 'Admin')}</div>
+            </div>
+            <div class="avatar-circle">JD</div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    # 3. The KPI Cards
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        st.markdown("""
+        <div class="kpi-card kpi-green">
+            <div class="kpi-label">Fees Collected</div>
+            <div class="kpi-value">KSh 2,450,000</div>
+            <div class="kpi-delta">▲ 12% this term</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with col2:
+        st.markdown("""
+        <div class="kpi-card kpi-red">
+            <div class="kpi-label">Outstanding</div>
+            <div class="kpi-value">KSh 350,000</div>
+            <div class="kpi-delta">▼ 5% this term</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with col3:
+        st.markdown("""
+        <div class="kpi-card kpi-blue">
+            <div class="kpi-label">Students</div>
+            <div class="kpi-value">512</div>
+            <div class="kpi-delta">▲ 8 new admissions</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with col4:
+        st.markdown("""
+        <div class="kpi-card kpi-purple">
+            <div class="kpi-label">School Mean</div>
+            <div class="kpi-value">72.4%</div>
+            <div class="kpi-delta">▲ 3.2% vs last term</div>
+        </div>
+        """, unsafe_allow_html=True)
+        
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    # 4. The Urgent Alerts Box
+    st.markdown("""
+    <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
+        <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ URGENT ALERTS</div>
+        <div style="font-size: 14px; margin-bottom: 5px;">🔴 3 teachers have pending marks</div>
+        <div style="font-size: 14px; margin-bottom: 5px;">🔴 5 students on Fee Sender</div>
+        <div style="font-size: 14px;">🔴 Matron budget 85% used</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    # 5. The Charts
+    import matplotlib.pyplot as plt
+    import numpy as np
     
+    col_chart1, col_chart2 = st.columns(2)
+
+    with col_chart1:
+        st.markdown("#### 📈 School Mean Trend")
+        fig1, ax1 = plt.subplots(figsize=(5, 3))
+        ax1.plot([1, 2, 3], [68, 71, 72.4], color="#14B8A6", linewidth=3, marker="o")
+        ax1.set_xticks([1, 2, 3])
+        ax1.set_xticklabels(["Term 1", "Term 2", "Term 3"])
+        ax1.set_ylim(60, 80)
+        ax1.grid(axis="y", alpha=0.3)
+        fig1.patch.set_alpha(0.0)
+        ax1.patch.set_alpha(0.0)
+        ax1.spines['bottom'].set_color('gray')
+        ax1.spines['left'].set_color('gray')
+        ax1.tick_params(axis='x', colors='gray')
+        ax1.tick_params(axis='y', colors='gray')
+        st.pyplot(fig1)
+
+    with col_chart2:
+        st.markdown("#### 📊 Mean by Form")
+        fig2, ax2 = plt.subplots(figsize=(5, 3))
+        forms = ["Form 1", "Form 2", "Form 3", "Form 4"]
+        means = [70, 72, 74, 73]
+        ax2.bar(forms, means, color="#F59E0B")
+        ax2.set_ylim(60, 80)
+        ax2.grid(axis="y", alpha=0.3)
+        fig2.patch.set_alpha(0.0)
+        ax2.patch.set_alpha(0.0)
+        ax2.spines['bottom'].set_color('gray')
+        ax2.spines['left'].set_color('gray')
+        ax2.tick_params(axis='x', colors='gray')
+        ax2.tick_params(axis='y', colors='gray')
+        st.pyplot(fig2)
+        
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    # 6. Quick Actions
+    st.markdown("#### ⚡ Quick Actions")
+    qa1, qa2, qa3, qa4, qa5, qa6 = st.columns(6)
     
+    btn_style = """
+    <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
+        <div style="font-size: 24px;">{}</div>
+        <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
+    </div>
+    """
+    
+    with qa1: st.markdown(btn_style.format("#3B82F6", "📄", "Print Reports"), unsafe_allow_html=True)
+    with qa2: st.markdown(btn_style.format("#10B981", "🏆", "Merit List"), unsafe_allow_html=True)
+    with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View P&L"), unsafe_allow_html=True)
+    with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Notify"), unsafe_allow_html=True)
+    with qa5: st.markdown(btn_style.format("#14B8A6", "✅", "Approve Marks"), unsafe_allow_html=True)
+    with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
 
-        # 1. The CSS Styles
-        st.markdown("""
-        <style>
-        .header-banner {
-            background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white;
-            display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;
-        }
-        .avatar-circle {
-            background: #3B82F6; width: 48px; height: 48px; border-radius: 50%;
-            display: flex; align-items: center; justify-content: center;
-            font-weight: bold; color: white; font-size: 18px;
-        }
-        .kpi-card {
-            padding: 20px; border-radius: 12px; color: white;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px;
-        }
-        .kpi-green  { background: #10B981; }
-        .kpi-red    { background: #EF4444; }
-        .kpi-blue   { background: #3B82F6; }
-        .kpi-purple { background: #8B5CF6; }
-        .kpi-value  { font-size: 26px; font-weight: bold; margin-top: 5px; }
-        .kpi-label  { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; }
-        .kpi-delta  { font-size: 12px; margin-top: 5px; }
-        </style>
-        """, unsafe_allow_html=True)
+    st.markdown("<br>", unsafe_allow_html=True)
 
-        # 2. The Header Banner
-        st.markdown(f"""
-        <div class="header-banner">
-            <div>
-                <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
-                <div style="font-size:14px; opacity:0.8; margin-top:5px;">"Knowledge is Power"</div>
-            </div>
-            <div style="display:flex; align-items:center; gap:15px;">
-                <div style="text-align:right;">
-                    <div style="font-weight:bold; font-size:14px;">Principal</div>
-                    <div style="font-size:12px; opacity:0.8;">{st.session_state.get('username', 'Admin')}</div>
-                </div>
-                <div class="avatar-circle">JD</div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+    # 7. Recent Activity Feed
+    st.markdown("#### 🕐 Recent Activity")
+    st.markdown("""
+    <div style="background-color: #F3F4F6; padding: 15px; border-radius: 8px; font-size: 14px; color: #1F2937;">
+        <div style="margin-bottom: 8px;">✅ <b>10:45 AM</b> — Clerk recorded KSh 45,000 (M-Pesa, Student #1023)</div>
+        <div style="margin-bottom: 8px;">✅ <b>10:30 AM</b> — Teacher submitted Form 2 West Maths marks</div>
+        <div>✅ <b>09:15 AM</b> — Matron recorded KSh 12,000 (Maize purchase)</div>
+    </div>
+    """, unsafe_allow_html=True)
 
-        # 3. The KPI Cards
-        col1, col2, col3, col4 = st.columns(4)
-        with col1:
-            st.markdown("""
-            <div class="kpi-card kpi-green">
-                <div class="kpi-label">Fees Collected</div>
-                <div class="kpi-value">KSh 2,450,000</div>
-                <div class="kpi-delta">▲ 12% this term</div>
-            </div>
-            """, unsafe_allow_html=True)
-        with col2:
-            st.markdown("""
-            <div class="kpi-card kpi-red">
-                <div class="kpi-label">Outstanding</div>
-                <div class="kpi-value">KSh 350,000</div>
-                <div class="kpi-delta">▼ 5% this term</div>
-            </div>
-            """, unsafe_allow_html=True)
-        with col3:
-            st.markdown("""
-            <div class="kpi-card kpi-blue">
-                <div class="kpi-label">Students</div>
-                <div class="kpi-value">512</div>
-                <div class="kpi-delta">▲ 8 new admissions</div>
-            </div>
-            """, unsafe_allow_html=True)
-        with col4:
-            st.markdown("""
-            <div class="kpi-card kpi-purple">
-                <div class="kpi-label">School Mean</div>
-                <div class="kpi-value">72.4%</div>
-                <div class="kpi-delta">▲ 3.2% vs last term</div>
-            </div>
-            """, unsafe_allow_html=True)
-            st.markdown("<br>", unsafe_allow_html=True)
+    # STOP THE OLD DASHBOARD FROM LOADING UNDERNEATH
+    st.stop()
 
-        # 4. The Urgent Alerts Box
-        st.markdown("""
-        <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
-            <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ URGENT ALERTS</div>
-            <div style="font-size: 14px; margin-bottom: 5px;">🔴 3 teachers have pending marks</div>
-            <div style="font-size: 14px; margin-bottom: 5px;">🔴 5 students on Fee Sender</div>
-            <div style="font-size: 14px;">🔴 Matron budget 85% used</div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        # 5. The Charts
-        import matplotlib.pyplot as plt
-        import numpy as np
-        
-        col_chart1, col_chart2 = st.columns(2)
-
-        with col_chart1:
-            st.markdown("#### 📈 School Mean Trend")
-            fig1, ax1 = plt.subplots(figsize=(5, 3))
-            ax1.plot([1, 2, 3], [68, 71, 72.4], color="#14B8A6", linewidth=3, marker="o")
-            ax1.set_xticks([1, 2, 3])
-            ax1.set_xticklabels(["Term 1", "Term 2", "Term 3"])
-            ax1.set_ylim(60, 80)
-            ax1.grid(axis="y", alpha=0.3)
-            # Make the background transparent to match Streamlit dark theme
-            fig1.patch.set_alpha(0.0)
-            ax1.patch.set_alpha(0.0)
-            ax1.spines['bottom'].set_color('gray')
-            ax1.spines['left'].set_color('gray')
-            ax1.tick_params(axis='x', colors='gray')
-            ax1.tick_params(axis='y', colors='gray')
-            st.pyplot(fig1)
-
-        with col_chart2:
-            st.markdown("#### 📊 Mean by Form")
-            fig2, ax2 = plt.subplots(figsize=(5, 3))
-            forms = ["Form 1", "Form 2", "Form 3", "Form 4"]
-            means = [70, 72, 74, 73]
-            ax2.bar(forms, means, color="#F59E0B")
-            ax2.set_ylim(60, 80)
-            ax2.grid(axis="y", alpha=0.3)
-            # Make the background transparent
-            fig2.patch.set_alpha(0.0)
-            ax2.patch.set_alpha(0.0)
-            ax2.spines['bottom'].set_color('gray')
-            ax2.spines['left'].set_color('gray')
-            ax2.tick_params(axis='x', colors='gray')
-            ax2.tick_params(axis='y', colors='gray')
-            st.pyplot(fig2)
-            st.markdown("<br>", unsafe_allow_html=True)
-
-        # 6. Quick Actions
-        st.markdown("#### ⚡ Quick Actions")
-        qa1, qa2, qa3, qa4, qa5, qa6 = st.columns(6)
-        
-        btn_style = """
-        <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
-            <div style="font-size: 24px;">{}</div>
-            <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
-        </div>
-        """
-        
-        with qa1: st.markdown(btn_style.format("#3B82F6", "📄", "Print Reports"), unsafe_allow_html=True)
-        with qa2: st.markdown(btn_style.format("#10B981", "🏆", "Merit List"), unsafe_allow_html=True)
-        with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View P&L"), unsafe_allow_html=True)
-        with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Notify"), unsafe_allow_html=True)
-        with qa5: st.markdown(btn_style.format("#14B8A6", "✅", "Approve Marks"), unsafe_allow_html=True)
-        with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
-
-        st.markdown("<br>", unsafe_allow_html=True)
-
-        # 7. Recent Activity Feed
-        st.markdown("#### 🕐 Recent Activity")
-        st.markdown("""
-        <div style="background-color: #F3F4F6; padding: 15px; border-radius: 8px; font-size: 14px; color: #1F2937;">
-            <div style="margin-bottom: 8px;">✅ <b>10:45 AM</b> — Clerk recorded KSh 45,000 (M-Pesa, Student #1023)</div>
-            <div style="margin-bottom: 8px;">✅ <b>10:30 AM</b> — Teacher submitted Form 2 West Maths marks</div>
-            <div>✅ <b>09:15 AM</b> — Matron recorded KSh 12,000 (Maize purchase)</div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        st.stop()
-
-        st.stop()
+    # --- YOUR OLD DASHBOARD CODE CONTINUES BELOW THIS LINE (IF YOU TURN THE TOGGLE OFF) ---
 
     # --- YOUR OLD DASHBOARD CODE CONTINUES HERE ---
     # (The code that says stats = school_statistics(data) goes here)
