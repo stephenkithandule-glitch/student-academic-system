@@ -159,7 +159,10 @@ class _SupabaseProxy:
         return self._client().postgrest
 
 
-supabase = _SupabaseProxy()
+# Quick Test for the New ERP Tables
+test_query = supabase.table("permissions").select("*").execute()
+st.sidebar.write(f"ERP Engine Status: {len(test_query.data)} roles loaded")
+    supabase = _SupabaseProxy()
 
 
 # ============================================================
