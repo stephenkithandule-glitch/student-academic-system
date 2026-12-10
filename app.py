@@ -3663,8 +3663,46 @@ def login_screen():
                 st.stop()
             # --- end Stage 2.5 ---
 
-                        # 1. Try the OLD authentication first             user = authenticate_user(username, password, client=_school_client)                          # 2. If OLD fails, try the NEW ERP authentication             if not user:                 try:                     # Query the NEW users table using the school's database client                     result = _school_client.table("users").select("*").eq("username", username).execute()                                          if result.data:                         user_record = result.data[0]                         # Check the bcrypt hash (the new password format)                         if verify_password(password, user_record.get("password_hash", "")):                             # Map the new ERP record to match the old dictionary format                             user = {                                 "username": user_record["username"],                                 "role": user_record.get("role", "admin"), # default to admin for test                                 "student_name": "ERP Test Admin",                                 "password": user_record.get("password_hash", "")                             }                 except Exception as e:                     st.error(f"ERP Database error: {e}")              # --- CONTINUE WITH YOUR EXISTING CODE ---             # (The `if user:` block you just pasted will now work perfectly)
+                        # --- Stage 2.5: Build the school's own Supabase client ---
+            try:
+                from supabase import create_client as _create
+                _school_client = _create(
+                    _rows[0]["supabase_url"],
+                    _rows[0]["supabase_key"]
+                )
+            except Exception as _e:
+                st.error(f"Could not connect to your school's database: {_e}")
+                st.stop()
+            # --- end Stage 2.5 ---
+
+            # 1. Define 'user' by trying the OLD authentication first
+            user = authenticate_user(username, password, client=_school_client)
+            
+            # 2. If OLD fails, try the NEW ERP authentication
+            if not user:
+                try:
+                    # Query the NEW users table using the school's database client
+                    result = _school_client.table("users").select("*").eq("username", username).execute()
+                    
+                    if result.data:
+                        user_record = result.data[0]
+                        # Check the bcrypt hash
+                        if verify_password(password, user_record.get("password_hash", "")):
+                            # Create the 'user' dictionary so the rest of your code works
+                            user = {
+                                "username": user_record["username"],
+                                "role": user_record.get("role", "admin"), 
+                                "student_name": "ERP Test Admin",
+                                "password": user_record.get("password_hash", "")
+                            }
+                except Exception as e:
+                    st.error(f"ERP Database error: {e}")
+
+            # 3. Now the variable 'user' is guaranteed to exist (even if it's None)
             if user:
+                st.session_state.school_client = _school_client
+                # ... the rest of your role checking code ...
+                if user:
                 st.session_state.school_client = _school_client
                 valid_role = (
                     (role == "Administrator" and user["role"] == "admin")
