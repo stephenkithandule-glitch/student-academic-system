@@ -5620,8 +5620,7 @@ elif page == "💰 Fee Structure":
             st.warning("Student not found in the loaded Excel data.")
 
 elif page == "💵 Record Payment":
-    if st.ses
-    sion_state.user_role not in ["admin", "clerk"]:
+    if st.session_state.user_role not in ["admin", "clerk"]:
         st.error("🔒 You don't have access to fee pages.")
         st.stop()
     st.subheader("💵 Record Fee Payment")
