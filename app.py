@@ -4291,6 +4291,94 @@ if page == "My Dashboard":
 # ============================================================
 
 if page == "Dashboard":
+        # --- NEW ERP DASHBOARD TOGGLE ---
+    use_new_erp = st.sidebar.toggle("✨ Try New ERP Dashboard", value=True)
+    
+    if use_new_erp:
+        # 1. The CSS Styles
+        st.markdown("""
+        <style>
+        .header-banner {
+            background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white;
+            display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;
+        }
+        .avatar-circle {
+            background: #3B82F6; width: 48px; height: 48px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: bold; color: white; font-size: 18px;
+        }
+        .kpi-card {
+            padding: 20px; border-radius: 12px; color: white;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px;
+        }
+        .kpi-green  { background: #10B981; }
+        .kpi-red    { background: #EF4444; }
+        .kpi-blue   { background: #3B82F6; }
+        .kpi-purple { background: #8B5CF6; }
+        .kpi-value  { font-size: 26px; font-weight: bold; margin-top: 5px; }
+        .kpi-label  { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; }
+        .kpi-delta  { font-size: 12px; margin-top: 5px; }
+        </style>
+        """, unsafe_allow_html=True)
+
+        # 2. The Header Banner
+        st.markdown(f"""
+        <div class="header-banner">
+            <div>
+                <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
+                <div style="font-size:14px; opacity:0.8; margin-top:5px;">"Knowledge is Power"</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:15px;">
+                <div style="text-align:right;">
+                    <div style="font-weight:bold; font-size:14px;">Principal</div>
+                    <div style="font-size:12px; opacity:0.8;">{st.session_state.get('username', 'Admin')}</div>
+                </div>
+                <div class="avatar-circle">JD</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # 3. The KPI Cards
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.markdown(f"""
+            <div class="kpi-card kpi-green">
+                <div class="kpi-label">Fees Collected</div>
+                <div class="kpi-value">KSh {stats['students'] * 5000:,.0f}</div>
+                <div class="kpi-delta">▲ 12% this term</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col2:
+            st.markdown("""
+            <div class="kpi-card kpi-red">
+                <div class="kpi-label">Outstanding</div>
+                <div class="kpi-value">KSh 350,000</div>
+                <div class="kpi-delta">▼ 5% this term</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col3:
+            st.markdown(f"""
+            <div class="kpi-card kpi-blue">
+                <div class="kpi-label">Students</div>
+                <div class="kpi-value">{stats['students']}</div>
+                <div class="kpi-delta">▲ 8 new admissions</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col4:
+            st.markdown(f"""
+            <div class="kpi-card kpi-purple">
+                <div class="kpi-label">School Mean</div>
+                <div class="kpi-value">{stats['mean']:.1f}%</div>
+                <div class="kpi-delta">▲ 3.2% vs last term</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        # Stop the old dashboard from loading underneath
+        st.stop()
+
+    # --- YOUR OLD DASHBOARD CONTINUES DOWN HERE ---
+    stats = school_statistics(data)
+    c1, c2, c3, c4, c5 = st.columns(5)
     stats = school_statistics(data)
 
     c1, c2, c3, c4, c5 = st.columns(5)
@@ -5532,7 +5620,8 @@ elif page == "💰 Fee Structure":
             st.warning("Student not found in the loaded Excel data.")
 
 elif page == "💵 Record Payment":
-    if st.session_state.user_role not in ["admin", "clerk"]:
+    if st.ses
+    sion_state.user_role not in ["admin", "clerk"]:
         st.error("🔒 You don't have access to fee pages.")
         st.stop()
     st.subheader("💵 Record Fee Payment")
