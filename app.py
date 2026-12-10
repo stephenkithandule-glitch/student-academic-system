@@ -3677,7 +3677,10 @@ def login_screen():
 
             # 1. Define 'user' by trying the OLD authentication first
             user = authenticate_user(username, password, client=_school_client)
-                        # 2. If OLD fails, try the NEW ERP authentication
+                                    # 1. Define 'user' by trying the OLD authentication first
+            user = authenticate_user(username, password, client=_school_client)
+            
+            # 2. If OLD fails, try the NEW ERP authentication
             if not user:
                 try:
                     # Query the NEW users table
@@ -3705,19 +3708,10 @@ def login_screen():
                         st.error("❌ DEBUG: User not found in NEW ERP table either!")
                 except Exception as e:
                     st.error(f"❌ DEBUG: ERP Database error: {e}")
-                        # Check the bcrypt hash
-                        if verify_password(password, user_record.get("password_hash", "")):
-                            # Create the 'user' dictionary so the rest of your code works
-                            user = {
-                                "username": user_record["username"],
-                                "role": user_record.get("role", "admin"), 
-                                "student_name": "ERP Test Admin",
-                                "password": user_record.get("password_hash", "")
-                            }
-                except Exception as e:
-                    st.error(f"ERP Database error: {e}")
 
             # 3. Now the variable 'user' is guaranteed to exist (even if it's None)
+            if user:
+                # ... (Your existing code for setting session state and roles continues here) ...
             if user:
                 st.session_state.school_client = _school_client
                 # ... the rest of your role checking code ...
