@@ -4372,7 +4372,7 @@ if page == "Dashboard":
                 <div class="kpi-delta">▲ 3.2% vs last term</div>
             </div>
             """, unsafe_allow_html=True)
-                    st.markdown("<br>", unsafe_allow_html=True)
+            st.markdown("<br>", unsafe_allow_html=True)
 
         # 4. The Urgent Alerts Box
         st.markdown("""
