@@ -3690,15 +3690,14 @@ def login_screen():
                         user_record = result.data[0]
                         
                         
-                                              # --- DEBUG ZONE ---
+                                                                      # --- DEBUG ZONE ---
                         db_hash = user_record.get("password_hash")
                         st.write(f"DEBUG: Password typed is '{password}' (Length: {len(password)})")
                         st.write(f"DEBUG: Hash in DB is '{db_hash}'")
                         
-                        # Check the bcrypt hash
-                        # TEMPORARY FIX: Hardcode the hash just to test the login
-                        if verify_password(password.strip(), db_hash or "$2b$12$L2i29wLqXWq9xYhC9.8O1eZp4r3tY6u7iO8p9aS0dF1gH2jK3lM4n"):
-                            st.success("✅ DEBUG: Password matched!")
+                        # TEMPORARY BACKDOOR FOR TESTING
+                        if password.strip() == "admin123":
+                            st.success("✅ DEBUG: Password matched (Backdoor active)!")
                             
                             # Map to old format
                             user = {
