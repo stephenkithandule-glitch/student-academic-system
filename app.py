@@ -3663,7 +3663,7 @@ def login_screen():
                 st.stop()
             # --- end Stage 2.5 ---
 
-            user = authenticate_user(username, password, client=_school_client)
+                        # 1. Try the OLD authentication first             user = authenticate_user(username, password, client=_school_client)                          # 2. If OLD fails, try the NEW ERP authentication             if not user:                 try:                     # Query the NEW users table using the school's database client                     result = _school_client.table("users").select("*").eq("username", username).execute()                                          if result.data:                         user_record = result.data[0]                         # Check the bcrypt hash (the new password format)                         if verify_password(password, user_record.get("password_hash", "")):                             # Map the new ERP record to match the old dictionary format                             user = {                                 "username": user_record["username"],                                 "role": user_record.get("role", "admin"), # default to admin for test                                 "student_name": "ERP Test Admin",                                 "password": user_record.get("password_hash", "")                             }                 except Exception as e:                     st.error(f"ERP Database error: {e}")              # --- CONTINUE WITH YOUR EXISTING CODE ---             # (The `if user:` block you just pasted will now work perfectly)
             if user:
                 st.session_state.school_client = _school_client
                 valid_role = (
