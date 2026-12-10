@@ -8,3 +8,4 @@ openpyxl
 supabase
 ortools
 requests
+bcrypt
