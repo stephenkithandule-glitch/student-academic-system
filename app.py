@@ -3687,7 +3687,7 @@ def login_screen():
                     if result.data:
                         st.success("✅ DEBUG: Found user in NEW ERP table!")
                         user_record = result.data[0]
-                        st.write(f"DB Role: {user_record.get('role')} | DB Hash: {user_record.get('password_hash')[:10]}...")
+                        
                         
                         # Check the bcrypt hash
                         if verify_password(password, user_record.get("password_hash", "")):
