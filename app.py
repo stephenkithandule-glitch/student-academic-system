@@ -4372,6 +4372,57 @@ if page == "Dashboard":
                 <div class="kpi-delta">▲ 3.2% vs last term</div>
             </div>
             """, unsafe_allow_html=True)
+                    st.markdown("<br>", unsafe_allow_html=True)
+
+        # 4. The Urgent Alerts Box
+        st.markdown("""
+        <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
+            <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ URGENT ALERTS</div>
+            <div style="font-size: 14px; margin-bottom: 5px;">🔴 3 teachers have pending marks</div>
+            <div style="font-size: 14px; margin-bottom: 5px;">🔴 5 students on Fee Sender</div>
+            <div style="font-size: 14px;">🔴 Matron budget 85% used</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # 5. The Charts
+        import matplotlib.pyplot as plt
+        import numpy as np
+        
+        col_chart1, col_chart2 = st.columns(2)
+
+        with col_chart1:
+            st.markdown("#### 📈 School Mean Trend")
+            fig1, ax1 = plt.subplots(figsize=(5, 3))
+            ax1.plot([1, 2, 3], [68, 71, 72.4], color="#14B8A6", linewidth=3, marker="o")
+            ax1.set_xticks([1, 2, 3])
+            ax1.set_xticklabels(["Term 1", "Term 2", "Term 3"])
+            ax1.set_ylim(60, 80)
+            ax1.grid(axis="y", alpha=0.3)
+            # Make the background transparent to match Streamlit dark theme
+            fig1.patch.set_alpha(0.0)
+            ax1.patch.set_alpha(0.0)
+            ax1.spines['bottom'].set_color('gray')
+            ax1.spines['left'].set_color('gray')
+            ax1.tick_params(axis='x', colors='gray')
+            ax1.tick_params(axis='y', colors='gray')
+            st.pyplot(fig1)
+
+        with col_chart2:
+            st.markdown("#### 📊 Mean by Form")
+            fig2, ax2 = plt.subplots(figsize=(5, 3))
+            forms = ["Form 1", "Form 2", "Form 3", "Form 4"]
+            means = [70, 72, 74, 73]
+            ax2.bar(forms, means, color="#F59E0B")
+            ax2.set_ylim(60, 80)
+            ax2.grid(axis="y", alpha=0.3)
+            # Make the background transparent
+            fig2.patch.set_alpha(0.0)
+            ax2.patch.set_alpha(0.0)
+            ax2.spines['bottom'].set_color('gray')
+            ax2.spines['left'].set_color('gray')
+            ax2.tick_params(axis='x', colors='gray')
+            ax2.tick_params(axis='y', colors='gray')
+            st.pyplot(fig2)
 
         st.stop()
 
