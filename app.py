@@ -27,6 +27,12 @@ from reportlab.platypus import (
 )
 
 st.set_page_config(
+    # --- TEMPORARY PASSWORD GENERATOR ---
+if st.sidebar.button("Generate Admin Hash"):
+    import bcrypt
+    new_hash = bcrypt.hashpw("admin123".encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    st.sidebar.code(new_hash)
+# ------------------------------------
     page_title="Student Academic Management System",
     page_icon="📊",
     layout="wide",
