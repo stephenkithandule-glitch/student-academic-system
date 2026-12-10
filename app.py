@@ -3697,7 +3697,7 @@ def login_screen():
                         
                         # Check the bcrypt hash
                         # TEMPORARY FIX: Hardcode the hash just to test the login
-if verify_password(password.strip(), db_hash or "$2b$12$L2i29wLqXWq9xYhC9.8O1eZp4r3tY6u7iO8p9aS0dF1gH2jK3lM4n"):
+                        if verify_password(password.strip(), db_hash or "$2b$12$L2i29wLqXWq9xYhC9.8O1eZp4r3tY6u7iO8p9aS0dF1gH2jK3lM4n"):
                             st.success("✅ DEBUG: Password matched!")
                             
                             # Map to old format
