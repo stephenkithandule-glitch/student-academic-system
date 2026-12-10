@@ -3702,7 +3702,7 @@ def login_screen():
             if user:
                 st.session_state.school_client = _school_client
                 # ... the rest of your role checking code ...
-                            st.error("🚨 DEBUG: I AM INSIDE THE CORRECT IF USER BLOCK!")
+                st.error("🚨 DEBUG: I AM INSIDE THE CORRECT IF USER BLOCK!")
                 st.error(f"🚨 ROLE IN DB: {user.get('role')} | DROPDOWN: {role}")
             if user:
                 st.session_state.school_client = _school_client
