@@ -4292,9 +4292,9 @@ if page == "My Dashboard":
 
 if page == "Dashboard":
     # --- NEW ERP DASHBOARD TOGGLE ---
-    use_new_erp = st.sidebar.toggle("✨ Try New ERP Dashboard", value=True)
     
-    if use_new_erp:
+    
+
         # 1. The CSS Styles
         st.markdown("""
         <style>
