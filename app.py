@@ -4423,6 +4423,39 @@ if page == "Dashboard":
             ax2.tick_params(axis='x', colors='gray')
             ax2.tick_params(axis='y', colors='gray')
             st.pyplot(fig2)
+                    st.markdown("<br>", unsafe_allow_html=True)
+
+        # 6. Quick Actions
+        st.markdown("#### ⚡ Quick Actions")
+        qa1, qa2, qa3, qa4, qa5, qa6 = st.columns(6)
+        
+        btn_style = """
+        <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
+            <div style="font-size: 24px;">{}</div>
+            <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
+        </div>
+        """
+        
+        with qa1: st.markdown(btn_style.format("#3B82F6", "📄", "Print Reports"), unsafe_allow_html=True)
+        with qa2: st.markdown(btn_style.format("#10B981", "🏆", "Merit List"), unsafe_allow_html=True)
+        with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View P&L"), unsafe_allow_html=True)
+        with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Notify"), unsafe_allow_html=True)
+        with qa5: st.markdown(btn_style.format("#14B8A6", "✅", "Approve Marks"), unsafe_allow_html=True)
+        with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
+
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        # 7. Recent Activity Feed
+        st.markdown("#### 🕐 Recent Activity")
+        st.markdown("""
+        <div style="background-color: #F3F4F6; padding: 15px; border-radius: 8px; font-size: 14px; color: #1F2937;">
+            <div style="margin-bottom: 8px;">✅ <b>10:45 AM</b> — Clerk recorded KSh 45,000 (M-Pesa, Student #1023)</div>
+            <div style="margin-bottom: 8px;">✅ <b>10:30 AM</b> — Teacher submitted Form 2 West Maths marks</div>
+            <div>✅ <b>09:15 AM</b> — Matron recorded KSh 12,000 (Maize purchase)</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        st.stop()
 
         st.stop()
 
