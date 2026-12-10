@@ -170,9 +170,7 @@ st.sidebar.write(f"ERP Engine Status: {len(test_query.data)} roles loaded")
 # PASSWORD HASHING
 
 
-# ============================================================
-# PASSWORD HASHING
-# ============================================================
+import bcrypt
 
 def hash_password(password, salt=None):
     if salt is None:
@@ -180,15 +178,26 @@ def hash_password(password, salt=None):
     hashed = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
     return f"{salt}${hashed}"
 
-
 def verify_password(password, stored):
     if not stored:
         return False
+    
+    # 1. Check if it's a NEW bcrypt hash (from the new ERP tables)
+    if stored.startswith("$2b$"):
+        try:
+            return bcrypt.checkpw(password.encode('utf-8'), stored.encode('utf-8'))
+        except Exception:
+            return False
+            
+    # 2. Fallback to the OLD salt$hash logic (for your existing live users)
     if "$" not in stored:
         return stored == password
-    salt, hashed = stored.split("$", 1)
-    return hash_password(password, salt) == f"{salt}${hashed}"
-
+        
+    try:
+        salt, hashed = stored.split("$", 1)
+        return hash_password(password, salt) == f"{salt}${hashed}"
+    except Exception:
+        return False
 
 # ============================================================
 # USER / AUTH
