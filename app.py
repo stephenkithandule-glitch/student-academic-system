@@ -3677,8 +3677,6 @@ def login_screen():
 
             # 1. Define 'user' by trying the OLD authentication first
             user = authenticate_user(username, password, client=_school_client)
-                                    # 1. Define 'user' by trying the OLD authentication first
-            user = authenticate_user(username, password, client=_school_client)
             
             # 2. If OLD fails, try the NEW ERP authentication
             if not user:
@@ -3709,18 +3707,14 @@ def login_screen():
                 except Exception as e:
                     st.error(f"❌ DEBUG: ERP Database error: {e}")
 
-            # 3. Now the variable 'user' is guaranteed to exist (even if it's None)
-            if user:
-                # ... (Your existing code for setting session state and roles continues here) ...
+            # 3. Now check if we have a user and validate their role
             if user:
                 st.session_state.school_client = _school_client
-                # ... the rest of your role checking code ...
                 st.error("🚨 DEBUG: I AM INSIDE THE CORRECT IF USER BLOCK!")
                 st.error(f"🚨 ROLE IN DB: {user.get('role')} | DROPDOWN: {role}")
-            if user:
-                st.session_state.school_client = _school_client
+                
                 valid_role = (
-                    (role == "Administrator" and user["role"] == "admin")
+                    (role == "Administrator" and user["role"] in ["admin", "principal"])
                     or (role == "Teacher" and user["role"] == "teacher")
                     or (role == "Student" and user["role"] == "student")
                     or (role == "Parent" and user["role"] == "parent")
@@ -3728,8 +3722,12 @@ def login_screen():
                     or (role == "Exams Officer" and user["role"] == "exams")
                     or (role == "IT Officer" and user["role"] == "it_officer")
                 )
+                
                 if not valid_role:
+                    st.error("❌ DEBUG: Role mismatch!")
                     user = None
+
+            # 4. Final login step
             if user:
                 st.session_state.logged_in = True
                 st.session_state.user_role = user["role"]
@@ -3738,7 +3736,6 @@ def login_screen():
                 st.rerun()
             else:
                 st.error("Incorrect username, password, or role.")
-
         st.caption("Please sign in with your account credentials.")
         st.info("All accounts are stored securely in Supabase with hashed passwords.")
 
