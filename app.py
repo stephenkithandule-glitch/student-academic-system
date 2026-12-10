@@ -3702,7 +3702,7 @@ def login_screen():
             if user:
                 st.session_state.school_client = _school_client
                 # ... the rest of your role checking code ...
-                if user:
+            if user:
                 st.session_state.school_client = _school_client
                 valid_role = (
                     (role == "Administrator" and user["role"] == "admin")
