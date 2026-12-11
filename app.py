@@ -4994,6 +4994,18 @@ elif page == "Student Records":
 # ============================================================
 
 elif page == "Academic Results":
+    elif page == "Academic Results":
+    if st.session_state.data is None:
+        st.warning("Please upload and load data first.")
+        st.stop()
+        
+    # --- TEACHER DATA FILTERING ---
+    if st.session_state.user_role == "teacher":
+        # For now, we will let the teacher see the results, but we will filter it soon.
+        # In the future, we will use: df = df[df['stream'] == teacher_assigned_class]
+        pass
+    
+    # ... the rest of your Academic Results code ...
     st.subheader("📝 Academic Results Entry & Editing")
     st.caption("Enter or correct subject marks. Changes are saved to the cloud.")
 
@@ -5088,6 +5100,12 @@ elif page == "Academic Results":
 # ============================================================
 
 elif page == "Streams":
+    elif page == "Streams":
+    # SECURITY CHECK: Only Admin and Exams Officer can see this
+    if st.session_state.user_role not in ["admin", "exams", "principal"]:
+        st.error("🔒 Access Denied: Only the Principal or Exams Officer can view all Streams.")
+        st.stop()
+    # ... the rest of the Streams code ...
     st.subheader("Stream Management")
     streams = sorted(df[stream_col].unique())
     selected_stream = st.selectbox("Select stream", streams)
@@ -5120,6 +5138,12 @@ elif page == "Streams":
 # ============================================================
 
 elif page == "Master Merit List":
+    elif page == "Master Merit List":
+    # SECURITY CHECK: Only Admin and Exams Officer can see this
+    if st.session_state.user_role not in ["admin", "exams", "principal"]:
+        st.error("🔒 Access Denied: Only the Principal or Exams Officer can view the Master Merit List.")
+        st.stop()
+    # ... the rest of the Master Merit List code ...
     st.subheader("🏆 Master School Merit List")
     st.caption(
         f"{st.session_state.school_name} • {data['analysis_term'].upper()} • "
