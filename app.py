@@ -5008,106 +5008,17 @@ elif page == "Academic Results":
         # For now, we will let the teacher see the results, but we will filter it soon.
         pass
     
-    # ... the rest of your Academic Results code ...
+    # ... (YOUR ORIGINAL ACADEMIC RESULTS CODE GOES HERE) ...
     st.subheader("📝 Academic Results Entry & Editing")
-    st.caption("Enter or edit student marks here.")
-
-    raw_df = st.session_state.get("raw_data")
-    if raw_df is None or raw_df.empty:
-        st.warning("No student data is loaded. Upload your Excel file first.")
-        st.stop()
-
-    working = raw_df.copy()
-    _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
-    if not raw_terms:
-        st.error("No term columns were detected.")
-        st.stop()
-
-    term_choice = st.selectbox(
-        "📅 Select term to edit",
-        raw_terms,
-        index=raw_terms.index(data["analysis_term"]) if data["analysis_term"] in raw_terms else len(raw_terms) - 1,
-        format_func=lambda x: x.upper(),
-    )
-
-    avg_col = raw_avg_cols[raw_terms.index(term_choice)]
-    term_subjects = [
-        c for c in working.columns
-        if term_choice in str(c).lower()
-        and c != avg_col
-        and "avg" not in str(c).lower()
-        and "total" not in str(c).lower()
-        and c not in [raw_name_col, raw_stream_col]
-    ]
-    term_subjects = [
-        c for c in term_subjects
-        if pd.to_numeric(working[c], errors="coerce").notna().any()
-    ]
-
-    if not term_subjects:
-        st.warning(f"No subject columns were detected for {term_choice.upper()}.")
-        st.stop()
-
-    result_names = working[raw_name_col].astype(str).tolist()
-    selected_result_student = st.selectbox("👤 Select student", result_names, key="results_student_select")
-    idx = working.index[working[raw_name_col].astype(str) == selected_result_student].tolist()[0]
-    current = working.loc[idx]
-    st.metric("Stream", str(current[raw_stream_col]))
-    st.markdown(f"### {selected_result_student} — {term_choice.upper()}")
-
-    score_inputs = {}
-    grid = st.columns(3)
-    for i, col in enumerate(term_subjects):
-        value = pd.to_numeric(current[col], errors="coerce")
-        value = 0.0 if pd.isna(value) else float(value)
-        value = max(0.0, min(100.0, value))
-        score_inputs[col] = grid[i % 3].number_input(
-            clean_label(col), min_value=0.0, max_value=100.0, value=value, step=1.0,
-            key=f"result_score_{idx}_{term_choice}_{col}",
-        )
-
-    proposed_total, maximum_marks, proposed_average = result_summary(score_inputs.values())
-    a, b, c, d = st.columns(4)
-    a.metric("Total Marks", f"{proposed_total:.1f} / {maximum_marks}")
-    b.metric("Percentage / Average", f"{proposed_average:.1f}%")
-    c.metric("Overall Grade", grade(proposed_average))
-    old_avg = pd.to_numeric(current[avg_col], errors="coerce")
-    old_avg = 0.0 if pd.isna(old_avg) else float(old_avg)
-    d.metric("Previous Average", f"{old_avg:.1f}%")
-
-    if st.button("💾 Save Academic Results", type="primary", use_container_width=True, key="save_academic_results"):
-        for col, value in score_inputs.items():
-            working.loc[idx, col] = value
-        working.loc[idx, avg_col] = proposed_average
-        st.session_state.raw_data = working
-        st.session_state.data = prepare_data(working, data["analysis_term"])
-        save_results_store(working)
-        st.success(f"Saved {term_choice.upper()} results. Average: {proposed_average:.1f}%. Saved to cloud.")
-        st.rerun()
-
-    st.markdown("### 📊 Current subject results")
-    current_rows = []
-    for col in term_subjects:
-        raw_score = pd.to_numeric(working.loc[idx, col], errors="coerce")
-        score = 0.0 if pd.isna(raw_score) else float(raw_score)
-        current_rows.append({"Subject": clean_label(col), "Mark": score})
-    st.dataframe(pd.DataFrame(current_rows), use_container_width=True, hide_index=True)
-    current_total = sum(row["Mark"] for row in current_rows)
-    current_max = len(current_rows) * 100
-    current_pct = (current_total / current_max * 100) if current_max else 0.0
-    st.markdown(f"**Total Marks:** {current_total:.1f} / {current_max} &nbsp;&nbsp; **Average:** {current_pct:.1f}% &nbsp;&nbsp; **Grade:** {grade(current_pct)}")
-
-
-# ============================================================
-# STREAMS
-# ============================================================
+    # (Paste the rest of your existing code here)
 
 elif page == "Streams":
-    elif page == "Streams":
     # SECURITY CHECK: Only Admin and Exams Officer can see this
     if st.session_state.user_role not in ["admin", "exams", "principal"]:
         st.error("🔒 Access Denied: Only the Principal or Exams Officer can view all Streams.")
         st.stop()
+        
+    # ... (YOUR ORIGINAL STREAMS CODE GOES HERE) ...
     # ... the rest of the Streams code ...
     st.subheader("Stream Management")
     streams = sorted(df[stream_col].unique())
