@@ -4307,11 +4307,10 @@ if page == "Dashboard":
     # ==========================================
     # TEACHER DASHBOARD
     # ==========================================
-        if st.session_state.user_role == "teacher":
+            if st.session_state.user_role == "teacher":
         # 1. Fetch the teacher's specific details from Supabase
         try:
             teacher_record = supabase.table("users").select("*").eq("username", st.session_state.username).execute().data[0]
-            # If the columns don't exist yet, default to subject_teacher
             t_type = teacher_record.get("teacher_type", "subject_teacher")
             t_class = teacher_record.get("assigned_class", "N/A")
             t_subject = teacher_record.get("assigned_subject", "N/A")
@@ -4319,6 +4318,17 @@ if page == "Dashboard":
             t_type = "subject_teacher"
             t_class = "N/A"
             t_subject = "N/A"
+
+        # 2. CSS
+        st.markdown("""
+        <style>
+        .header-banner { background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white; display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .avatar-circle { background: #3B82F6; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; color: white; font-size: 18px; }
+        .kpi-card { padding: 20px; border-radius: 12px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px; }
+        .kpi-green { background: #10B981; } .kpi-red { background: #EF4444; } .kpi-blue { background: #3B82F6; } .kpi-purple { background: #8B5CF6; }
+        .kpi-value { font-size: 26px; font-weight: bold; margin-top: 5px; } .kpi-label { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; } .kpi-delta { font-size: 12px; margin-top: 5px; }
+        </style>
+        """, unsafe_allow_html=True)
 
         # 2. CSS
         st.markdown("""
