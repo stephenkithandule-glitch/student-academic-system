@@ -4510,7 +4510,7 @@ if page == "Dashboard":
     
     col_chart1, col_chart2 = st.columns(2)
 
-        with col_chart1:
+    with col_chart1:
         st.markdown("#### 📈 School Mean Trend")
         fig1, ax1 = plt.subplots(figsize=(5, 3))
         
