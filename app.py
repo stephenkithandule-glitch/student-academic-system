@@ -4993,28 +4993,24 @@ elif page == "Student Records":
 # ACADEMIC RESULTS
 # ============================================================
 
-if page == "Dashboard":
-    # ... dashboard code ...
-
 elif page == "Students":
-    # ... students code ...
+    # ... (YOUR ORIGINAL STUDENTS CODE HERE) ...
+    pass # (remove this pass and put your actual code)
 
-elif page == "Academic Results":   # <--- Line 4997 (Must have the colon)
+
+elif page == "Academic Results":
     if st.session_state.data is None:
         st.warning("Please upload and load data first.")
         st.stop()
         
-    # ... (the rest of your code) ...
-        
     # --- TEACHER DATA FILTERING ---
     if st.session_state.user_role == "teacher":
         # For now, we will let the teacher see the results, but we will filter it soon.
-        # In the future, we will use: df = df[df['stream'] == teacher_assigned_class]
         pass
     
     # ... the rest of your Academic Results code ...
     st.subheader("📝 Academic Results Entry & Editing")
-    st.caption("Enter or correct subject marks. Changes are saved to the cloud.")
+    st.caption("Enter or edit student marks here.")
 
     raw_df = st.session_state.get("raw_data")
     if raw_df is None or raw_df.empty:
