@@ -3861,8 +3861,8 @@ elif st.session_state.user_role == "student":
 elif st.session_state.user_role == "parent":
     nav_items = ["Parent Portal", "Change Password", "❓ Help & Guides"]
 elif st.session_state.user_role == "teacher":
-    nav_items = ["Dashboard", "Students", "Academic Results", "Streams", "Master Merit List", "Reports", "Learning Centre", "Online Tests & Quizzes", "Settings", "❓ Help & Guides"]
-else:
+    # Teachers should NOT see Streams or the Master Merit List
+    nav_items = ["Dashboard", "Students", "Academic Results", "Reports", "Learning Centre", "Online Tests & Quizzes", "Settings", "❓ Help & Guides"]else:
     nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Settings", "❓ Help & Guides"]
 
 page = st.sidebar.radio("Navigation", nav_items)
