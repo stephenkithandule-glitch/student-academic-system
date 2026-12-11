@@ -4307,8 +4307,20 @@ if page == "Dashboard":
     # ==========================================
     # TEACHER DASHBOARD
     # ==========================================
-    if st.session_state.user_role == "teacher":
-        # 1. CSS
+        if st.session_state.user_role == "teacher":
+        # 1. Fetch the teacher's specific details from Supabase
+        try:
+            teacher_record = supabase.table("users").select("*").eq("username", st.session_state.username).execute().data[0]
+            # If the columns don't exist yet, default to subject_teacher
+            t_type = teacher_record.get("teacher_type", "subject_teacher")
+            t_class = teacher_record.get("assigned_class", "N/A")
+            t_subject = teacher_record.get("assigned_subject", "N/A")
+        except Exception:
+            t_type = "subject_teacher"
+            t_class = "N/A"
+            t_subject = "N/A"
+
+        # 2. CSS
         st.markdown("""
         <style>
         .header-banner { background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white; display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
@@ -4317,6 +4329,97 @@ if page == "Dashboard":
         .kpi-green { background: #10B981; } .kpi-red { background: #EF4444; } .kpi-blue { background: #3B82F6; } .kpi-purple { background: #8B5CF6; }
         .kpi-value { font-size: 26px; font-weight: bold; margin-top: 5px; } .kpi-label { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; } .kpi-delta { font-size: 12px; margin-top: 5px; }
         </style>
+        """, unsafe_allow_html=True)
+
+        # 3. Header Banner
+            # 4. KPI Cards (Dynamic based on Role)
+        col1, col2, col3, col4 = st.columns(4)
+        
+        if t_type == "class_teacher":
+            with col1:
+                st.markdown(f"""
+                <div class="kpi-card kpi-green">
+                    <div class="kpi-label">My Class</div>
+                    <div class="kpi-value">{t_class}</div>
+                    <div class="kpi-delta">Full Access</div>
+                </div>
+                """, unsafe_allow_html=True)
+            with col2:
+                st.markdown("""
+                <div class="kpi-card kpi-blue">
+                    <div class="kpi-label">Total Students</div>
+                    <div class="kpi-value">45</div>
+                    <div class="kpi-delta">In my class</div>
+                </div>
+                """, unsafe_allow_html=True)
+            with col3:
+                st.markdown("""
+                <div class="kpi-card kpi-purple">
+                    <div class="kpi-label">Class Mean</div>
+                    <div class="kpi-value">68.5%</div>
+                    <div class="kpi-delta">All subjects</div>
+                </div>
+                """, unsafe_allow_html=True)
+            with col4:
+                st.markdown("""
+                <div class="kpi-card kpi-red">
+                    <div class="kpi-label">Report Cards</div>
+                    <div class="kpi-value">Ready</div>
+                    <div class="kpi-delta">Print Reports</div>
+                </div>
+                """, unsafe_allow_html=True)
+                
+            st.info(f"💡 **Class Teacher Privilege:** You have access to the full academic record of every student in {t_class}.")
+            
+        else:
+            with col1:
+                st.markdown(f"""
+                <div class="kpi-card kpi-green">
+                    <div class="kpi-label">My Subject</div>
+                    <div class="kpi-value">{t_subject}</div>
+                    <div class="kpi-delta">{t_class}</div>
+                </div>
+                """, unsafe_allow_html=True)
+            with col2:
+                st.markdown("""
+                <div class="kpi-card kpi-blue">
+                    <div class="kpi-label">My Students</div>
+                    <div class="kpi-value">85</div>
+                    <div class="kpi-delta">In my classes</div>
+                </div>
+                """, unsafe_allow_html=True)
+            with col3:
+                st.markdown("""
+                <div class="kpi-card kpi-purple">
+                    <div class="kpi-label">Subject Mean</div>
+                    <div class="kpi-value">72.4%</div>
+                    <div class="kpi-delta">Subject average</div>
+                </div>
+                """, unsafe_allow_html=True)
+            with col4:
+                st.markdown("""
+                <div class="kpi-card kpi-red">
+                    <div class="kpi-label">Pending Marks</div>
+                    <div class="kpi-value">1</div>
+                    <div class="kpi-delta">Needs attention</div>
+                </div>
+                """, unsafe_allow_html=True)
+                
+            st.warning(f"🔒 **Subject Teacher Restriction:** You can only view and enter marks for **{t_subject}**.")
+        st.markdown(f"""
+        <div class="header-banner">
+            <div>
+                <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
+                <div style="font-size:14px; opacity:0.8; margin-top:5px;">Teacher Portal</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:15px;">
+                <div style="text-align:right;">
+                    <div style="font-weight:bold; font-size:14px;">Mr. {st.session_state.get('username', 'Teacher').capitalize()}</div>
+                    <div style="font-size:12px; opacity:0.8;">{t_type.replace('_', ' ').title()}</div>
+                </div>
+                <div class="avatar-circle">TK</div>
+            </div>
+        </div>
         """, unsafe_allow_html=True)
 
         # 2. Header Banner
