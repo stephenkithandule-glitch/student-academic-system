@@ -3729,11 +3729,24 @@ def login_screen():
                     user = None
 
             # 4. Final login step
-            if user:
+                        if user:
                 st.session_state.logged_in = True
                 st.session_state.user_role = user["role"]
                 st.session_state.username = user["username"]
                 st.session_state.student_name = user.get("student_name", "")
+                
+                # --- AUTO-LOAD SAVED DATA FROM SUPABASE ---
+                if user["role"] not in ["student", "parent"] and st.session_state.get("data") is None:
+                    saved_df = load_results_store()
+                    if saved_df is not None and not saved_df.empty:
+                        try:
+                            # Re-run the preparation logic on the saved data
+                            st.session_state.raw_data = saved_df.copy()
+                            st.session_state.data = prepare_data(saved_df, detect_terms_from_columns(saved_df.columns)[-1])
+                        except Exception:
+                            pass # If it fails, just let them upload manually
+                # -----------------------------------------
+                
                 st.rerun()
             else:
                 st.error("Incorrect username, password, or role.")
