@@ -4485,6 +4485,7 @@ if page == "Dashboard":
     with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Notify"), unsafe_allow_html=True)
     with qa5: st.markdown(btn_style.format("#14B8A6", "✅", "Approve Marks"), unsafe_allow_html=True)
     with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
+            st.markdown("<br><br>", unsafe_allow_html=True)
 
     # 4. The Urgent Alerts Box
     st.markdown("""
