@@ -4303,6 +4303,34 @@ if page == "My Dashboard":
 # ============================================================
 
 if page == "Dashboard":
+    if page == "Dashboard":
+    # --- CALCULATE REAL STATS FROM LOADED DATA ---
+    if st.session_state.data is not None:
+                # Get the trend for all terms
+        term_trends = []
+        for col in st.session_state.data["avg_cols"]:
+            term_trends.append(df[col].mean())
+        df = st.session_state.data["df"]
+        target_avg = st.session_state.data["target_rank_col"]
+        stream_col = st.session_state.data["stream_col"]
+        
+        # Real Statistics
+        real_students = len(df)
+        real_mean = df[target_avg].mean()
+        
+        # Calculate the mean per form/stream for the bar chart
+        form_means = df.groupby(stream_col)[target_avg].mean().sort_index()
+        
+        # Fees (Still hardcoded for now, until we build the fee module)
+        fees_collected = "KSh 2,450,000" 
+        outstanding = "KSh 350,000"
+    else:
+        real_students = 0
+        real_mean = 0
+        form_means = pd.Series()
+        fees_collected = "KSh 0"
+        outstanding = "KSh 0"
+    # ---------------------------------------------
     # 1. The CSS Styles
     st.markdown("""
     <style>
@@ -4364,20 +4392,20 @@ if page == "Dashboard":
             <div class="kpi-delta">▼ 5% this term</div>
         </div>
         """, unsafe_allow_html=True)
-    with col3:
-        st.markdown("""
+        with col3:
+        st.markdown(f"""
         <div class="kpi-card kpi-blue">
             <div class="kpi-label">Students</div>
-            <div class="kpi-value">512</div>
-            <div class="kpi-delta">▲ 8 new admissions</div>
+            <div class="kpi-value">{real_students}</div>
+            <div class="kpi-delta">▲ Active enrolled</div>
         </div>
         """, unsafe_allow_html=True)
     with col4:
-        st.markdown("""
+        st.markdown(f"""
         <div class="kpi-card kpi-purple">
             <div class="kpi-label">School Mean</div>
-            <div class="kpi-value">72.4%</div>
-            <div class="kpi-delta">▲ 3.2% vs last term</div>
+            <div class="kpi-value">{real_mean:.1f}%</div>
+            <div class="kpi-delta">▲ Term average</div>
         </div>
         """, unsafe_allow_html=True)
         
@@ -4399,37 +4427,32 @@ if page == "Dashboard":
     
     col_chart1, col_chart2 = st.columns(2)
 
-    with col_chart1:
+        with col_chart1:
         st.markdown("#### 📈 School Mean Trend")
         fig1, ax1 = plt.subplots(figsize=(5, 3))
-        ax1.plot([1, 2, 3], [68, 71, 72.4], color="#14B8A6", linewidth=3, marker="o")
-        ax1.set_xticks([1, 2, 3])
-        ax1.set_xticklabels(["Term 1", "Term 2", "Term 3"])
-        ax1.set_ylim(60, 80)
-        ax1.grid(axis="y", alpha=0.3)
-        fig1.patch.set_alpha(0.0)
-        ax1.patch.set_alpha(0.0)
-        ax1.spines['bottom'].set_color('gray')
-        ax1.spines['left'].set_color('gray')
-        ax1.tick_params(axis='x', colors='gray')
-        ax1.tick_params(axis='y', colors='gray')
-        st.pyplot(fig1)
+        
+        if term_trends:
+            ax1.plot(range(len(term_trends)), term_trends, color="#14B8A6", linewidth=3, marker="o")
+            ax1.set_xticks(range(len(term_trends)))
+            ax1.set_xticklabels([t.upper() for t in st.session_state.data["target_terms"]])
+        else:
+            ax1.plot([0], [0], color="#14B8A6")
+            
+        ax1.set_ylim(0, 100)
+        # ... (keep the rest of your transparent background code) ...
 
     with col_chart2:
         st.markdown("#### 📊 Mean by Form")
         fig2, ax2 = plt.subplots(figsize=(5, 3))
-        forms = ["Form 1", "Form 2", "Form 3", "Form 4"]
-        means = [70, 72, 74, 73]
-        ax2.bar(forms, means, color="#F59E0B")
-        ax2.set_ylim(60, 80)
+        
+        if not form_means.empty:
+            ax2.bar(form_means.index, form_means.values, color="#F59E0B")
+        else:
+            ax2.bar(["No Data"], [0], color="#F59E0B")
+            
+        ax2.set_ylim(0, 100)
         ax2.grid(axis="y", alpha=0.3)
-        fig2.patch.set_alpha(0.0)
-        ax2.patch.set_alpha(0.0)
-        ax2.spines['bottom'].set_color('gray')
-        ax2.spines['left'].set_color('gray')
-        ax2.tick_params(axis='x', colors='gray')
-        ax2.tick_params(axis='y', colors='gray')
-        st.pyplot(fig2)
+        # ... (keep the rest of your transparent background code) ...
         
     st.markdown("<br>", unsafe_allow_html=True)
 
