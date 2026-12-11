@@ -4305,7 +4305,7 @@ if page == "My Dashboard":
 if page == "Dashboard":
     if page == "Dashboard":
     # --- CALCULATE REAL STATS FROM LOADED DATA ---
-    if st.session_state.data is not None:
+if st.session_state.data is not None:
                 # Get the trend for all terms
         term_trends = []
         for col in st.session_state.data["avg_cols"]:
