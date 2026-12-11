@@ -4377,24 +4377,28 @@ if page == "Dashboard":
     """, unsafe_allow_html=True)
 
     # 3. The KPI Cards
+        # 3. The KPI Cards
     col1, col2, col3, col4 = st.columns(4)
+    
     with col1:
-        st.markdown("""
+        st.markdown(f"""
         <div class="kpi-card kpi-green">
             <div class="kpi-label">Fees Collected</div>
-            <div class="kpi-value">KSh 2,450,000</div>
+            <div class="kpi-value">{fees_collected}</div>
             <div class="kpi-delta">▲ 12% this term</div>
         </div>
         """, unsafe_allow_html=True)
+        
     with col2:
-        st.markdown("""
+        st.markdown(f"""
         <div class="kpi-card kpi-red">
             <div class="kpi-label">Outstanding</div>
-            <div class="kpi-value">KSh 350,000</div>
+            <div class="kpi-value">{outstanding}</div>
             <div class="kpi-delta">▼ 5% this term</div>
         </div>
         """, unsafe_allow_html=True)
-        with col3:
+        
+    with col3:
         st.markdown(f"""
         <div class="kpi-card kpi-blue">
             <div class="kpi-label">Students</div>
@@ -4402,6 +4406,7 @@ if page == "Dashboard":
             <div class="kpi-delta">▲ Active enrolled</div>
         </div>
         """, unsafe_allow_html=True)
+        
     with col4:
         st.markdown(f"""
         <div class="kpi-card kpi-purple">
@@ -4410,8 +4415,84 @@ if page == "Dashboard":
             <div class="kpi-delta">▲ Term average</div>
         </div>
         """, unsafe_allow_html=True)
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    # 4. The Urgent Alerts Box
+    st.markdown("""
+    <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
+        <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ URGENT ALERTS</div>
+        <div style="font-size: 14px; margin-bottom: 5px;">🔴 3 teachers have pending marks</div>
+        <div style="font-size: 14px; margin-bottom: 5px;">🔴 5 students on Fee Sender</div>
+        <div style="font-size: 14px;">🔴 Matron budget 85% used</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    # 5. The Charts
+    import matplotlib.pyplot as plt
+    import numpy as np
+    
+    col_chart1, col_chart2 = st.columns(2)
+
+    with col_chart1:
+        st.markdown("#### 📈 School Mean Trend")
+        fig1, ax1 = plt.subplots(figsize=(5, 3))
+        
+        if term_trends:
+            ax1.plot(range(len(term_trends)), term_trends, color="#14B8A6", linewidth=3, marker="o")
+            ax1.set_xticks(range(len(term_trends)))
+            ax1.set_xticklabels([t.upper() for t in st.session_state.data["target_terms"]])
+        else:
+            ax1.plot([0], [0], color="#14B8A6")
+            
+        ax1.set_ylim(0, 100)
+        ax1.grid(axis="y", alpha=0.3)
+        fig1.patch.set_alpha(0.0)
+        ax1.patch.set_alpha(0.0)
+        ax1.spines['bottom'].set_color('gray')
+        ax1.spines['left'].set_color('gray')
+        ax1.tick_params(axis='x', colors='gray')
+        ax1.tick_params(axis='y', colors='gray')
+        st.pyplot(fig1)
+
+    with col_chart2:
+        st.markdown("#### 📊 Mean by Form")
+        fig2, ax2 = plt.subplots(figsize=(5, 3))
+        
+        if not form_means.empty:
+            ax2.bar(form_means.index, form_means.values, color="#F59E0B")
+        else:
+            ax2.bar(["No Data"], [0], color="#F59E0B")
+            
+        ax2.set_ylim(0, 100)
+        ax2.grid(axis="y", alpha=0.3)
+        fig2.patch.set_alpha(0.0)
+        ax2.patch.set_alpha(0.0)
+        ax2.spines['bottom'].set_color('gray')
+        ax2.spines['left'].set_color('gray')
+        ax2.tick_params(axis='x', colors='gray')
+        ax2.tick_params(axis='y', colors='gray')
+        st.pyplot(fig2)
         
     st.markdown("<br>", unsafe_allow_html=True)
+
+    # 6. Quick Actions
+    st.markdown("#### ⚡ Quick Actions")
+    qa1, qa2, qa3, qa4, qa5, qa6 = st.columns(6)
+    
+    btn_style = """
+    <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
+        <div style="font-size: 24px;">{}</div>
+        <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
+    </div>
+    """
+    
+    with qa1: st.markdown(btn_style.format("#3B82F6", "📄", "Print Reports"), unsafe_allow_html=True)
+    with qa2: st.markdown(btn_style.format("#10B981", "🏆", "Merit List"), unsafe_allow_html=True)
+    with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View P&L"), unsafe_allow_html=True)
+    with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Notify"), unsafe_allow_html=True)
+    with qa5: st.markdown(btn_style.format("#14B8A6", "✅", "Approve Marks"), unsafe_allow_html=True)
+    with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
 
     # 4. The Urgent Alerts Box
     st.markdown("""
