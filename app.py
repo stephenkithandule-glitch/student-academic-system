@@ -4302,21 +4302,12 @@ if page == "My Dashboard":
 # ============================================================
 
 if page == "Dashboard":
-    if page == "Dashboard":
-    # --- CHECK IF USER IS A TEACHER ---
+    
+    # ==========================================
+    # TEACHER DASHBOARD
+    # ==========================================
     if st.session_state.user_role == "teacher":
-        # ==========================================
-        # PASTE THE TEACHER DASHBOARD CODE HERE
-        # ==========================================
-        st.markdown("""<style>...</style>""", unsafe_allow_html=True)
-        # (Header, KPI Cards, Charts, etc.)
-        
-        st.stop() # Stop here so teachers don't see the Principal's dashboard
-        
-    # --- PRINCIPAL / ADMIN CODE CONTINUES BELOW ---
-    if st.session_state.data is not None:
-    if st.session_state.user_role == "teacher":
-        # 1. CSS (Same as Principal)
+        # 1. CSS
         st.markdown("""
         <style>
         .header-banner { background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white; display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
@@ -4435,8 +4426,11 @@ if page == "Dashboard":
         with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View Analytics"), unsafe_allow_html=True)
         with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Post Assignment"), unsafe_allow_html=True)
 
-        # STOP OLD TEACHER DASHBOARD
         st.stop()
+
+    # ==========================================
+    # PRINCIPAL / ADMIN DASHBOARD
+    # ==========================================
     # --- CALCULATE REAL STATS FROM LOADED DATA ---
     if st.session_state.data is not None:
         df = st.session_state.data["df"]
@@ -4455,7 +4449,6 @@ if page == "Dashboard":
         for col in st.session_state.data["avg_cols"]:
             term_trends.append(df[col].mean())
             
-        # Fees (Still hardcoded for now, until we build the fee module)
         fees_collected = "KSh 2,450,000" 
         outstanding = "KSh 350,000"
     else:
@@ -4465,7 +4458,10 @@ if page == "Dashboard":
         term_trends = []
         fees_collected = "KSh 0"
         outstanding = "KSh 0"
-    # ---------------------------------------------
+
+    # (THE REST OF YOUR PRINCIPAL DASHBOARD CODE CONTINUES BELOW HERE)
+    # (CSS, Header, KPI Cards, Alerts, Charts, Quick Actions, Activity Feed)
+    # (Make sure it is indented by 4 spaces)
 
     # 1. The CSS Styles
     st.markdown("""
