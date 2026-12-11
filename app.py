@@ -5033,9 +5033,7 @@ elif page == "Master Merit List":
 
 # ============================================================
 # MASTER MERIT LIST
-# ============================================================
 
-elif page == "Master Merit List":
     elif page == "Master Merit List":
     # SECURITY CHECK: Only Admin and Exams Officer can see this
     if st.session_state.user_role not in ["admin", "exams", "principal"]:
