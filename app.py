@@ -4418,15 +4418,7 @@ if page == "Dashboard":
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # 4. The Urgent Alerts Box
-    st.markdown("""
-    <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
-        <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ URGENT ALERTS</div>
-        <div style="font-size: 14px; margin-bottom: 5px;">🔴 3 teachers have pending marks</div>
-        <div style="font-size: 14px; margin-bottom: 5px;">🔴 5 students on Fee Sender</div>
-        <div style="font-size: 14px;">🔴 Matron budget 85% used</div>
-    </div>
-    """, unsafe_allow_html=True)
+    
 
     # 5. The Charts
     import matplotlib.pyplot as plt
