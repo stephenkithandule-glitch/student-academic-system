@@ -4539,25 +4539,7 @@ if page == "Dashboard":
         
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # 6. Quick Actions
-    st.markdown("#### ⚡ Quick Actions")
-    qa1, qa2, qa3, qa4, qa5, qa6 = st.columns(6)
     
-    btn_style = """
-    <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
-        <div style="font-size: 24px;">{}</div>
-        <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
-    </div>
-    """
-    
-    with qa1: st.markdown(btn_style.format("#3B82F6", "📄", "Print Reports"), unsafe_allow_html=True)
-    with qa2: st.markdown(btn_style.format("#10B981", "🏆", "Merit List"), unsafe_allow_html=True)
-    with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View P&L"), unsafe_allow_html=True)
-    with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Notify"), unsafe_allow_html=True)
-    with qa5: st.markdown(btn_style.format("#14B8A6", "✅", "Approve Marks"), unsafe_allow_html=True)
-    with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
-
-    st.markdown("<br>", unsafe_allow_html=True)
 
     # 7. Recent Activity Feed
     st.markdown("#### 🕐 Recent Activity")
