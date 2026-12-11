@@ -5005,46 +5005,30 @@ elif page == "Academic Results":
         
     # --- TEACHER DATA FILTERING ---
     if st.session_state.user_role == "teacher":
-        # For now, we will let the teacher see the results, but we will filter it soon.
         pass
     
-    # ... (YOUR ORIGINAL ACADEMIC RESULTS CODE GOES HERE) ...
     st.subheader("📝 Academic Results Entry & Editing")
-    # (Paste the rest of your existing code here)
+    # (Your existing Academic Results code goes here)
+
 
 elif page == "Streams":
-    # SECURITY CHECK: Only Admin and Exams Officer can see this
+    # SECURITY CHECK
     if st.session_state.user_role not in ["admin", "exams", "principal"]:
         st.error("🔒 Access Denied: Only the Principal or Exams Officer can view all Streams.")
         st.stop()
         
-    # ... (YOUR ORIGINAL STREAMS CODE GOES HERE) ...
-    # ... the rest of the Streams code ...
-    st.subheader("Stream Management")
-    streams = sorted(df[stream_col].unique())
-    selected_stream = st.selectbox("Select stream", streams)
-    sdf = df[df[stream_col] == selected_stream].copy()
+    st.subheader("🏫 Streams")
+    # (Your existing Streams code goes here)
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Students", len(sdf))
-    c2.metric("Stream Mean", f"{sdf[target].mean():.1f}%")
-    c3.metric("Highest", f"{sdf[target].max():.1f}%")
-    c4.metric("Pass Rate", f"{(sdf[target] >= 50).mean()*100:.1f}%")
 
-    st.subheader(f"{selected_stream} Merit List")
-    view = sdf.sort_values("stream_rank")[
-        [name_col, "stream_rank", "overall_rank", target, "term_change"] + data["subject_cols"]
-    ].copy()
-    view.columns = (
-        ["Student", "Stream Rank", "School Rank", "Final Average", "Change"]
-        + [clean_label(s) for s in data["subject_cols"]]
-    )
-    st.dataframe(view.round(1), use_container_width=True, hide_index=True)
-
-    st.subheader("Subject means")
-    means = sdf[data["subject_cols"]].mean()
-    means.index = [clean_label(x) for x in means.index]
-    st.bar_chart(means)
+elif page == "Master Merit List":
+    # SECURITY CHECK
+    if st.session_state.user_role not in ["admin", "exams", "principal"]:
+        st.error("🔒 Access Denied: Only the Principal or Exams Officer can view the Master Merit List.")
+        st.stop()
+        
+    st.subheader("🏆 Master Merit List")
+    # (Your existing Master Merit List code goes here)
 
 
 # ============================================================
