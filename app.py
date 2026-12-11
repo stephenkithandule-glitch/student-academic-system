@@ -4307,7 +4307,7 @@ if page == "Dashboard":
     # ==========================================
     # TEACHER DASHBOARD
     # ==========================================
-    if st.session_state.user_role == "teacher":
+        if st.session_state.user_role == "teacher":
         # 1. Fetch the teacher's specific details from Supabase
         try:
             teacher_record = supabase.table("users").select("*").eq("username", st.session_state.username).execute().data[0]
@@ -4318,8 +4318,6 @@ if page == "Dashboard":
             t_type = "subject_teacher"
             t_class = "N/A"
             t_subject = "N/A"
-
-      
 
         # 2. CSS
         st.markdown("""
@@ -4332,10 +4330,24 @@ if page == "Dashboard":
         </style>
         """, unsafe_allow_html=True)
 
-       
-
         # 3. Header Banner
-            # 4. KPI Cards (Dynamic based on Role)
+        st.markdown(f"""
+        <div class="header-banner">
+            <div>
+                <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
+                <div style="font-size:14px; opacity:0.8; margin-top:5px;">Teacher Portal</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:15px;">
+                <div style="text-align:right;">
+                    <div style="font-weight:bold; font-size:14px;">Mr. {st.session_state.get('username', 'Teacher').capitalize()}</div>
+                    <div style="font-size:12px; opacity:0.8;">{t_type.replace('_', ' ').title()}</div>
+                </div>
+                <div class="avatar-circle">TK</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # 4. KPI Cards (Dynamic based on Role)
         col1, col2, col3, col4 = st.columns(4)
         
         if t_type == "class_teacher":
@@ -4409,77 +4421,10 @@ if page == "Dashboard":
                 """, unsafe_allow_html=True)
                 
             st.warning(f"🔒 **Subject Teacher Restriction:** You can only view and enter marks for **{t_subject}**.")
-        st.markdown(f"""
-        <div class="header-banner">
-            <div>
-                <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
-                <div style="font-size:14px; opacity:0.8; margin-top:5px;">Teacher Portal</div>
-            </div>
-            <div style="display:flex; align-items:center; gap:15px;">
-                <div style="text-align:right;">
-                    <div style="font-weight:bold; font-size:14px;">Mr. {st.session_state.get('username', 'Teacher').capitalize()}</div>
-                    <div style="font-size:12px; opacity:0.8;">{t_type.replace('_', ' ').title()}</div>
-                </div>
-                <div class="avatar-circle">TK</div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        # 2. Header Banner
-        st.markdown(f"""
-        <div class="header-banner">
-            <div>
-                <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
-                <div style="font-size:14px; opacity:0.8; margin-top:5px;">Teacher Portal</div>
-            </div>
-            <div style="display:flex; align-items:center; gap:15px;">
-                <div style="text-align:right;">
-                    <div style="font-weight:bold; font-size:14px;">Mr. {st.session_state.get('username', 'Teacher').capitalize()}</div>
-                    <div style="font-size:12px; opacity:0.8;">Subject Teacher</div>
-                </div>
-                <div class="avatar-circle">TK</div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        # 3. KPI Cards
-        col1, col2, col3, col4 = st.columns(4)
-        with col1:
-            st.markdown("""
-            <div class="kpi-card kpi-green">
-                <div class="kpi-label">My Classes</div>
-                <div class="kpi-value">2</div>
-                <div class="kpi-delta">Form 1 East, Form 2 West</div>
-            </div>
-            """, unsafe_allow_html=True)
-        with col2:
-            st.markdown("""
-            <div class="kpi-card kpi-blue">
-                <div class="kpi-label">My Students</div>
-                <div class="kpi-value">85</div>
-                <div class="kpi-delta">Active enrolled</div>
-            </div>
-            """, unsafe_allow_html=True)
-        with col3:
-            st.markdown("""
-            <div class="kpi-card kpi-red">
-                <div class="kpi-label">Pending Marks</div>
-                <div class="kpi-value">1</div>
-                <div class="kpi-delta">Needs attention</div>
-            </div>
-            """, unsafe_allow_html=True)
-        with col4:
-            st.markdown("""
-            <div class="kpi-card kpi-purple">
-                <div class="kpi-label">My Subject Mean</div>
-                <div class="kpi-value">72.4%</div>
-                <div class="kpi-delta">▲ Math average</div>
-            </div>
-            """, unsafe_allow_html=True)
 
         st.markdown("<br>", unsafe_allow_html=True)
 
-        # 4. Alert Box
+        # 5. Alert Box
         st.markdown("""
         <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
             <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ ACTION REQUIRED</div>
@@ -4487,7 +4432,7 @@ if page == "Dashboard":
         </div>
         """, unsafe_allow_html=True)
 
-        # 5. Charts
+        # 6. Charts
         import matplotlib.pyplot as plt
         col_chart1, col_chart2 = st.columns(2)
 
@@ -4519,7 +4464,7 @@ if page == "Dashboard":
 
         st.markdown("<br><br>", unsafe_allow_html=True)
 
-        # 6. Quick Actions
+        # 7. Quick Actions
         st.markdown("#### ⚡ Quick Actions")
         qa1, qa2, qa3, qa4 = st.columns(4)
         btn_style = """
