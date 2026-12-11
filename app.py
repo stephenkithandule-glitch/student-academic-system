@@ -3735,16 +3735,22 @@ def login_screen():
                 st.session_state.username = user["username"]
                 st.session_state.student_name = user.get("student_name", "")
                 
-                # --- AUTO-LOAD SAVED DATA FROM SUPABASE ---
+                                # --- AUTO-LOAD SAVED DATA FROM SUPABASE ---
                 if user["role"] not in ["student", "parent"] and st.session_state.get("data") is None:
+                    st.write("DEBUG: Attempting to load data from Supabase...")
                     saved_df = load_results_store()
-                    if saved_df is not None and not saved_df.empty:
-                        try:
-                            # Re-run the preparation logic on the saved data
-                            st.session_state.raw_data = saved_df.copy()
-                            st.session_state.data = prepare_data(saved_df, detect_terms_from_columns(saved_df.columns)[-1])
-                        except Exception:
-                            pass # If it fails, just let them upload manually
+                    
+                    if saved_df is not None:
+                        st.write(f"DEBUG: Found data in DB! Rows: {len(saved_df)}")
+                        if not saved_df.empty:
+                            try:
+                                st.session_state.raw_data = saved_df.copy()
+                                st.session_state.data = prepare_data(saved_df, detect_terms_from_columns(saved_df.columns)[-1])
+                                st.success("DEBUG: Successfully parsed the data!")
+                            except Exception as e:
+                                st.error(f"DEBUG: Data parsing failed! Error: {e}")
+                    else:
+                        st.error("DEBUG: No saved data found in Supabase. 'load_results_store' returned None.")
                 # -----------------------------------------
                 
                 st.rerun()
