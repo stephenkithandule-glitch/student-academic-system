@@ -3729,7 +3729,7 @@ def login_screen():
                     user = None
 
             # 4. Final login step
-                        if user:
+            if user:
                 st.session_state.logged_in = True
                 st.session_state.user_role = user["role"]
                 st.session_state.username = user["username"]
