@@ -4993,11 +4993,18 @@ elif page == "Student Records":
 # ACADEMIC RESULTS
 # ============================================================
 
-elif page == "Academic Results":
-    elif page == "Academic Results":
+if page == "Dashboard":
+    # ... dashboard code ...
+
+elif page == "Students":
+    # ... students code ...
+
+elif page == "Academic Results":   # <--- Line 4997 (Must have the colon)
     if st.session_state.data is None:
         st.warning("Please upload and load data first.")
         st.stop()
+        
+    # ... (the rest of your code) ...
         
     # --- TEACHER DATA FILTERING ---
     if st.session_state.user_role == "teacher":
