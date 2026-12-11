@@ -3735,7 +3735,7 @@ def login_screen():
                 st.session_state.username = user["username"]
                 st.session_state.student_name = user.get("student_name", "")
                 
-                                # --- AUTO-LOAD SAVED DATA FROM SUPABASE ---
+                                                # --- AUTO-LOAD SAVED DATA FROM SUPABASE ---
                 if user["role"] not in ["student", "parent"] and st.session_state.get("data") is None:
                     st.write("DEBUG: Attempting to load data from Supabase...")
                     saved_df = load_results_store()
@@ -3751,9 +3751,12 @@ def login_screen():
                                 st.error(f"DEBUG: Data parsing failed! Error: {e}")
                     else:
                         st.error("DEBUG: No saved data found in Supabase. 'load_results_store' returned None.")
+                        
+                    # STOP THE RERUN SO WE CAN READ THE DEBUG MESSAGE
+                    st.stop() 
                 # -----------------------------------------
                 
-                st.rerun()
+                
             else:
                 st.error("Incorrect username, password, or role.")
         st.caption("Please sign in with your account credentials.")
