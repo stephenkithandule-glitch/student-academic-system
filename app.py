@@ -4407,7 +4407,6 @@ if page == "Dashboard":
                     <div class="kpi-delta">Needs attention</div>
                 </div>
                 """, unsafe_allow_html=True)
-                st.stop()
                 
             st.warning(f"🔒 **Subject Teacher Restriction:** You can only view and enter marks for **{t_subject}**.")
         st.markdown(f"""
