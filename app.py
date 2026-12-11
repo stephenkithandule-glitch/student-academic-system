@@ -4311,13 +4311,14 @@ if page == "Dashboard":
         # 1. Fetch the teacher's specific details from Supabase
         try:
             teacher_record = supabase.table("users").select("*").eq("username", st.session_state.username).execute().data[0]
-            t_type = teacher_record.get("teacher_type", "subject_teacher")
-            t_class = teacher_record.get("assigned_class", "N/A")
-            t_subject = teacher_record.get("assigned_subject", "N/A")
+            # The 'or' statement ensures that if the DB returns None, we fallback to a string
+            t_type = teacher_record.get("teacher_type") or "subject_teacher"
+            t_class = teacher_record.get("assigned_class") or "Not Assigned"
+            t_subject = teacher_record.get("assigned_subject") or "Not Assigned"
         except Exception:
             t_type = "subject_teacher"
-            t_class = "N/A"
-            t_subject = "N/A"
+            t_class = "Not Assigned"
+            t_subject = "Not Assigned"
 
         # 2. CSS
         st.markdown("""
