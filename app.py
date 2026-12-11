@@ -4304,7 +4304,7 @@ if page == "My Dashboard":
 if page == "Dashboard":
     if page == "Dashboard":
     # --- CHECK IF USER IS A TEACHER ---
-    if st.session_state.user_role == "teacher":
+if st.session_state.user_role == "teacher":
         # ==========================================
         # PASTE THE TEACHER DASHBOARD CODE HERE
         # ==========================================
