@@ -4304,7 +4304,7 @@ if page == "My Dashboard":
 if page == "Dashboard":
     if page == "Dashboard":
     # --- CHECK IF USER IS A TEACHER ---
-if st.session_state.user_role == "teacher":
+    if st.session_state.user_role == "teacher":
         # ==========================================
         # PASTE THE TEACHER DASHBOARD CODE HERE
         # ==========================================
@@ -4315,7 +4315,7 @@ if st.session_state.user_role == "teacher":
         
     # --- PRINCIPAL / ADMIN CODE CONTINUES BELOW ---
     if st.session_state.data is not None:
-            if st.session_state.user_role == "teacher":
+    if st.session_state.user_role == "teacher":
         # 1. CSS (Same as Principal)
         st.markdown("""
         <style>
