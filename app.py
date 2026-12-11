@@ -163,9 +163,7 @@ class _SupabaseProxy:
 
 supabase = _SupabaseProxy()
 
-# Quick Test for the New ERP Tables
-test_query = supabase.table("permissions").select("*").execute()
-st.sidebar.write(f"ERP Engine Status: {len(test_query.data)} roles loaded")
+
 
 # ============================================================
 # PASSWORD HASHING
@@ -3736,7 +3734,21 @@ def login_screen():
                 st.session_state.user_role = user["role"]
                 st.session_state.username = user["username"]
                 st.session_state.student_name = user.get("student_name", "")
+                
+                                                                                # --- AUTO-LOAD SAVED DATA FROM SUPABASE ---
+                if user["role"] not in ["student", "parent"] and st.session_state.get("data") is None:
+                    saved_df = load_results_store()
+                    if saved_df is not None and not saved_df.empty:
+                        try:
+                            st.session_state.raw_data = saved_df.copy()
+                            st.session_state.data = prepare_data(saved_df, detect_terms_from_columns(saved_df.columns)[-1])
+                        except Exception:
+                            pass
+                # -----------------------------------------
+                
                 st.rerun()
+                
+                
             else:
                 st.error("Incorrect username, password, or role.")
         st.caption("Please sign in with your account credentials.")
@@ -4291,6 +4303,36 @@ if page == "My Dashboard":
 # ============================================================
 
 if page == "Dashboard":
+    # --- CALCULATE REAL STATS FROM LOADED DATA ---
+    if st.session_state.data is not None:
+        df = st.session_state.data["df"]
+        target_avg = st.session_state.data["target_rank_col"]
+        stream_col = st.session_state.data["stream_col"]
+        
+        # Real Statistics
+        real_students = len(df)
+        real_mean = df[target_avg].mean()
+        
+        # Calculate the mean per form/stream for the bar chart
+        form_means = df.groupby(stream_col)[target_avg].mean().sort_index()
+        
+        # Get the trend for all terms
+        term_trends = []
+        for col in st.session_state.data["avg_cols"]:
+            term_trends.append(df[col].mean())
+            
+        # Fees (Still hardcoded for now, until we build the fee module)
+        fees_collected = "KSh 2,450,000" 
+        outstanding = "KSh 350,000"
+    else:
+        real_students = 0
+        real_mean = 0
+        form_means = pd.Series()
+        term_trends = []
+        fees_collected = "KSh 0"
+        outstanding = "KSh 0"
+    # ---------------------------------------------
+
     # 1. The CSS Styles
     st.markdown("""
     <style>
@@ -4335,40 +4377,45 @@ if page == "Dashboard":
     """, unsafe_allow_html=True)
 
     # 3. The KPI Cards
+            # 3. The KPI Cards
     col1, col2, col3, col4 = st.columns(4)
+    
     with col1:
-        st.markdown("""
+        st.markdown(f"""
         <div class="kpi-card kpi-green">
             <div class="kpi-label">Fees Collected</div>
-            <div class="kpi-value">KSh 2,450,000</div>
+            <div class="kpi-value">{fees_collected}</div>
             <div class="kpi-delta">▲ 12% this term</div>
         </div>
         """, unsafe_allow_html=True)
+        
     with col2:
-        st.markdown("""
+        st.markdown(f"""
         <div class="kpi-card kpi-red">
             <div class="kpi-label">Outstanding</div>
-            <div class="kpi-value">KSh 350,000</div>
+            <div class="kpi-value">{outstanding}</div>
             <div class="kpi-delta">▼ 5% this term</div>
         </div>
         """, unsafe_allow_html=True)
+        
     with col3:
-        st.markdown("""
+        st.markdown(f"""
         <div class="kpi-card kpi-blue">
             <div class="kpi-label">Students</div>
-            <div class="kpi-value">512</div>
-            <div class="kpi-delta">▲ 8 new admissions</div>
-        </div>
-        """, unsafe_allow_html=True)
-    with col4:
-        st.markdown("""
-        <div class="kpi-card kpi-purple">
-            <div class="kpi-label">School Mean</div>
-            <div class="kpi-value">72.4%</div>
-            <div class="kpi-delta">▲ 3.2% vs last term</div>
+            <div class="kpi-value">{real_students}</div>
+            <div class="kpi-delta">▲ Active enrolled</div>
         </div>
         """, unsafe_allow_html=True)
         
+    with col4:
+        st.markdown(f"""
+        <div class="kpi-card kpi-purple">
+            <div class="kpi-label">School Mean</div>
+            <div class="kpi-value">{real_mean:.1f}%</div>
+            <div class="kpi-delta">▲ Term average</div>
+        </div>
+        """, unsafe_allow_html=True)
+
     st.markdown("<br>", unsafe_allow_html=True)
 
     # 4. The Urgent Alerts Box
@@ -4390,10 +4437,15 @@ if page == "Dashboard":
     with col_chart1:
         st.markdown("#### 📈 School Mean Trend")
         fig1, ax1 = plt.subplots(figsize=(5, 3))
-        ax1.plot([1, 2, 3], [68, 71, 72.4], color="#14B8A6", linewidth=3, marker="o")
-        ax1.set_xticks([1, 2, 3])
-        ax1.set_xticklabels(["Term 1", "Term 2", "Term 3"])
-        ax1.set_ylim(60, 80)
+        
+        if term_trends:
+            ax1.plot(range(len(term_trends)), term_trends, color="#14B8A6", linewidth=3, marker="o")
+            ax1.set_xticks(range(len(term_trends)))
+            ax1.set_xticklabels([t.upper() for t in st.session_state.data["target_terms"]])
+        else:
+            ax1.plot([0], [0], color="#14B8A6")
+            
+        ax1.set_ylim(0, 100)
         ax1.grid(axis="y", alpha=0.3)
         fig1.patch.set_alpha(0.0)
         ax1.patch.set_alpha(0.0)
@@ -4406,10 +4458,13 @@ if page == "Dashboard":
     with col_chart2:
         st.markdown("#### 📊 Mean by Form")
         fig2, ax2 = plt.subplots(figsize=(5, 3))
-        forms = ["Form 1", "Form 2", "Form 3", "Form 4"]
-        means = [70, 72, 74, 73]
-        ax2.bar(forms, means, color="#F59E0B")
-        ax2.set_ylim(60, 80)
+        
+        if not form_means.empty:
+            ax2.bar(form_means.index, form_means.values, color="#F59E0B")
+        else:
+            ax2.bar(["No Data"], [0], color="#F59E0B")
+            
+        ax2.set_ylim(0, 100)
         ax2.grid(axis="y", alpha=0.3)
         fig2.patch.set_alpha(0.0)
         ax2.patch.set_alpha(0.0)
@@ -4419,7 +4474,7 @@ if page == "Dashboard":
         ax2.tick_params(axis='y', colors='gray')
         st.pyplot(fig2)
         
-    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown("<br><br>", unsafe_allow_html=True)
 
     # 6. Quick Actions
     st.markdown("#### ⚡ Quick Actions")
@@ -4451,7 +4506,7 @@ if page == "Dashboard":
     </div>
     """, unsafe_allow_html=True)
 
-    # STOP THE OLD DASHBOARD FROM LOADING UNDERNEATH
+    # STOP THE OLD DASHBOARD
     st.stop()
 
     # --- YOUR OLD DASHBOARD CODE CONTINUES BELOW THIS LINE (IF YOU TURN THE TOGGLE OFF) ---
