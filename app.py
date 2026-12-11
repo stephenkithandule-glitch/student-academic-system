@@ -4377,7 +4377,7 @@ if page == "Dashboard":
     """, unsafe_allow_html=True)
 
     # 3. The KPI Cards
-        # 3. The KPI Cards
+            # 3. The KPI Cards
     col1, col2, col3, col4 = st.columns(4)
     
     with col1:
@@ -4418,7 +4418,15 @@ if page == "Dashboard":
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    
+    # 4. The Urgent Alerts Box
+    st.markdown("""
+    <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
+        <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ URGENT ALERTS</div>
+        <div style="font-size: 14px; margin-bottom: 5px;">🔴 3 teachers have pending marks</div>
+        <div style="font-size: 14px; margin-bottom: 5px;">🔴 5 students on Fee Sender</div>
+        <div style="font-size: 14px;">🔴 Matron budget 85% used</div>
+    </div>
+    """, unsafe_allow_html=True)
 
     # 5. The Charts
     import matplotlib.pyplot as plt
@@ -4466,55 +4474,8 @@ if page == "Dashboard":
         ax2.tick_params(axis='y', colors='gray')
         st.pyplot(fig2)
         
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    
     st.markdown("<br><br>", unsafe_allow_html=True)
 
-    # 4. The Urgent Alerts Box
-    st.markdown("""
-    <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
-        <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ URGENT ALERTS</div>
-        <div style="font-size: 14px; margin-bottom: 5px;">🔴 3 teachers have pending marks</div>
-        <div style="font-size: 14px; margin-bottom: 5px;">🔴 5 students on Fee Sender</div>
-        <div style="font-size: 14px;">🔴 Matron budget 85% used</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # 5. The Charts
-    import matplotlib.pyplot as plt
-    import numpy as np
-    
-    col_chart1, col_chart2 = st.columns(2)
-
-    with col_chart1:
-        st.markdown("#### 📈 School Mean Trend")
-        fig1, ax1 = plt.subplots(figsize=(5, 3))
-        
-        if term_trends:
-            ax1.plot(range(len(term_trends)), term_trends, color="#14B8A6", linewidth=3, marker="o")
-            ax1.set_xticks(range(len(term_trends)))
-            ax1.set_xticklabels([t.upper() for t in st.session_state.data["target_terms"]])
-        else:
-            ax1.plot([0], [0], color="#14B8A6")
-            
-        ax1.set_ylim(0, 100)
-        # ... (keep the rest of your transparent background code) ...
-
-    with col_chart2:
-        st.markdown("#### 📊 Mean by Form")
-        fig2, ax2 = plt.subplots(figsize=(5, 3))
-        
-        if not form_means.empty:
-            ax2.bar(form_means.index, form_means.values, color="#F59E0B")
-        else:
-            ax2.bar(["No Data"], [0], color="#F59E0B")
-            
-        ax2.set_ylim(0, 100)
-        ax2.grid(axis="y", alpha=0.3)
-        # ... (keep the rest of your transparent background code) ...
-        
-    st.markdown("<br>", unsafe_allow_html=True)
     # 6. Quick Actions
     st.markdown("#### ⚡ Quick Actions")
     qa1, qa2, qa3, qa4, qa5, qa6 = st.columns(6)
@@ -4533,7 +4494,7 @@ if page == "Dashboard":
     with qa5: st.markdown(btn_style.format("#14B8A6", "✅", "Approve Marks"), unsafe_allow_html=True)
     with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
 
-    
+    st.markdown("<br>", unsafe_allow_html=True)
 
     # 7. Recent Activity Feed
     st.markdown("#### 🕐 Recent Activity")
@@ -4545,7 +4506,7 @@ if page == "Dashboard":
     </div>
     """, unsafe_allow_html=True)
 
-    # STOP THE OLD DASHBOARD FROM LOADING UNDERNEATH
+    # STOP THE OLD DASHBOARD
     st.stop()
 
     # --- YOUR OLD DASHBOARD CODE CONTINUES BELOW THIS LINE (IF YOU TURN THE TOGGLE OFF) ---
