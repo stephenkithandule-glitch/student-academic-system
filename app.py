@@ -4307,7 +4307,7 @@ if page == "Dashboard":
     # ==========================================
     # TEACHER DASHBOARD
     # ==========================================
-        if st.session_state.user_role == "teacher":
+    if st.session_state.user_role == "teacher":
         # 1. Fetch the teacher's specific details from Supabase
         try:
             teacher_record = supabase.table("users").select("*").eq("username", st.session_state.username).execute().data[0]
