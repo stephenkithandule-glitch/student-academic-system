@@ -3692,8 +3692,7 @@ def login_screen():
                         db_hash = user_record.get("password_hash")
                         
                         # Temporary fallback since DB hash is currently None
-                        if verify_password(password.strip(), db_hash or "") or password.strip() == "admin123":
-                            
+                        if verify_password(password.strip(), db_hash or ""):                            
                             # Map to old format so the app doesn't break
                             user = {
                                 "username": user_record["username"],
