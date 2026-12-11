@@ -4303,13 +4303,8 @@ if page == "My Dashboard":
 # ============================================================
 
 if page == "Dashboard":
-    if page == "Dashboard":
     # --- CALCULATE REAL STATS FROM LOADED DATA ---
-if st.session_state.data is not None:
-                # Get the trend for all terms
-        term_trends = []
-        for col in st.session_state.data["avg_cols"]:
-            term_trends.append(df[col].mean())
+    if st.session_state.data is not None:
         df = st.session_state.data["df"]
         target_avg = st.session_state.data["target_rank_col"]
         stream_col = st.session_state.data["stream_col"]
@@ -4321,6 +4316,11 @@ if st.session_state.data is not None:
         # Calculate the mean per form/stream for the bar chart
         form_means = df.groupby(stream_col)[target_avg].mean().sort_index()
         
+        # Get the trend for all terms
+        term_trends = []
+        for col in st.session_state.data["avg_cols"]:
+            term_trends.append(df[col].mean())
+            
         # Fees (Still hardcoded for now, until we build the fee module)
         fees_collected = "KSh 2,450,000" 
         outstanding = "KSh 350,000"
@@ -4328,9 +4328,11 @@ if st.session_state.data is not None:
         real_students = 0
         real_mean = 0
         form_means = pd.Series()
+        term_trends = []
         fees_collected = "KSh 0"
         outstanding = "KSh 0"
     # ---------------------------------------------
+
     # 1. The CSS Styles
     st.markdown("""
     <style>
