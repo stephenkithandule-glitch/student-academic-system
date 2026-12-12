@@ -9025,7 +9025,7 @@ For **every term**, the app expects 3 types of columns:
             # --- TEMPLATE 1: TEACHERS & TIMETABLE ---
             with col1:
                 st.markdown("### 👨‍🏫 Teacher & Timetable Template")
-                st.write("Creates teacher accounts, assigns their roles (Class or Subject), and links them to classes.")
+                                st.write("Creates teacher accounts and assigns their subjects. The system will automatically distribute classes based on the student list.")
                 
                                 # 1. The Download Template (NEW 3-COLUMN VERSION)
                 teacher_data = {
