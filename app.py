@@ -8926,7 +8926,7 @@ For **every term**, the app expects 3 types of columns:
                 st.markdown("### 👨‍🏫 Teacher & Class Template")
                 st.write("Creates teacher accounts and assigns their subjects. The system will automatically distribute classes based on the student list.")
                 
-                # 1. The Download Template (TWO SHEETS)
+                                # 1. The Download Template (TWO SHEETS)
                 teacher_data = {
                     "Teacher ID": ["TCH001", "TCH002"],
                     "Teacher Name": ["John Kamau", "Mary Wanjiru"],
@@ -8942,16 +8942,8 @@ For **every term**, the app expects 3 types of columns:
                 
                 buffer_t = io.BytesIO()
                 with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
-                    df_teachers.to_excel(writer, index=False, sheet_name='Teachers')
                     df_classes.to_excel(writer, index=False, sheet_name='Classes')
-                
-                st.download_button(
-                    label="📥 Download Teacher & Class Template",
-                    data=buffer_t.getvalue(),
-                    file_name="Master_Teacher_Class_Template.xlsx",
-                    mime="application/vnd.ms-excel",
-                    use_container_width=True
-                )
+                    df_teachers.to_excel(writer, index=False, sheet_name='Teachers')
                 
                 # 2. The Upload Area
                 st.markdown("**Upload Filled Teacher File:**")
