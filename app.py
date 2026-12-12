@@ -617,7 +617,203 @@ def _credentials_csv(created_rows):
         # Escape commas in names by wrapping in quotes
         name = str(r["name"]).replace('"', '""')
         lines.append(f'"{name}",{r["username"]},{r["password"]},{r["role"]}')
-    return "\n".join(lines).encode("utf-8")
+    return "\n".join(lines).encode("utf-8")# ============================================================
+# MASTER UPLOAD ENGINES
+# ============================================================
+
+def process_master_teacher_upload(uploaded_file):
+    created = []
+    errors = []
+    
+    # 1. Read both sheets from the uploaded Excel file
+    try:
+        df_classes = pd.read_excel(uploaded_file, sheet_name='Classes')
+        df_teachers = pd.read_excel(uploaded_file, sheet_name='Teachers')
+    except Exception as e:
+        return {"created": [], "errors": [f"Could not read the Excel file. Ensure it has 'Classes' and 'Teachers' sheets. Error: {e}"]}
+
+    # 2. Process the Classes Sheet first
+    all_classes = []
+    for idx, row in df_classes.iterrows():
+        class_name = str(row.get("Class Name", "")).strip()
+        if class_name and class_name.lower() != "nan":
+            all_classes.append(class_name)
+            try:
+                existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).limit(1).execute()
+                if not existing.data:
+                    supabase.table("tt_class_teacher").insert({
+                        "class_name": class_name,
+                        "subject_name": "FREE",
+                        "teacher_id": None,
+                        "periods_per_week": 0
+                    }).execute()
+            except Exception:
+                pass
+
+    if not all_classes:
+        return {"created": [], "errors": ["No classes found in the 'Classes' sheet."]}
+
+    # 3. Process the Teachers Sheet
+    try:
+        existing_users = supabase.table("users").select("username").execute().data or []
+        taken_usernames = {r["username"] for r in existing_users}
+    except Exception:
+        taken_usernames = set()
+
+    teachers_by_subject = {}
+    
+    for idx, row in df_teachers.iterrows():
+        try:
+            teacher_id = str(row.get("Teacher ID", "")).strip()
+            full_name = str(row.get("Teacher Name", "")).strip()
+            subject = str(row.get("Subject", "")).strip()
+            
+            if not full_name or full_name.lower() == "nan":
+                continue
+                
+            username = teacher_id if teacher_id and teacher_id.lower() != "nan" else _generate_username(full_name, taken_usernames)
+            password = _generate_password()
+            hashed_pw = hash_password(password)
+            
+            supabase.table("users").insert({
+                "username": username,
+                "password": hashed_pw,
+                "role": "teacher",
+                "student_name": full_name,
+                "teacher_type": "subject_teacher" 
+            }).execute()
+            
+            tt_res = supabase.table("tt_teachers").insert({
+                "full_name": full_name,
+                "subjects_taught": subject,
+                "max_periods_per_day": 6
+            }).execute()
+            
+            teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
+            
+            if subject not in teachers_by_subject:
+                teachers_by_subject[subject] = []
+            teachers_by_subject[subject].append({"id": teacher_tt_id, "name": full_name})
+            
+            created.append({
+                "Name": full_name,
+                "Username": username,
+                "Password": password,
+                "Role": "Teacher"
+            })
+            
+        except Exception as e:
+            errors.append(f"Teacher Row {idx+2}: {str(e)}")
+            
+    # 4. THE SMART DISTRIBUTOR
+    for subject, teacher_list in teachers_by_subject.items():
+        if not teacher_list:
+            continue
+            
+        num_teachers = len(teacher_list)
+        
+        for class_index, class_name in enumerate(all_classes):
+            teacher_assigned = teacher_list[class_index % num_teachers]
+            
+            existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).eq("subject_name", subject).execute()
+            
+            if existing.data:
+                supabase.table("tt_class_teacher").update({
+                    "teacher_id": teacher_assigned["id"],
+                    "periods_per_week": 4
+                }).eq("id", existing.data[0]["id"]).execute()
+            else:
+                supabase.table("tt_class_teacher").insert({
+                    "class_name": class_name,
+                    "subject_name": subject,
+                    "teacher_id": teacher_assigned["id"],
+                    "periods_per_week": 4
+                }).execute()
+
+    return {"created": created, "errors": errors}
+
+def process_master_student_upload(df):
+    created = []
+    errors = []
+    
+    try:
+        existing = supabase.table("users").select("username").execute().data or []
+        taken_usernames = {r["username"] for r in existing}
+    except Exception:
+        taken_usernames = set()
+
+    for idx, row in df.iterrows():
+        try:
+            adm_no = str(row.get("Admission No", "")).strip()
+            student_name = str(row.get("Student Name", "")).strip()
+            stream = str(row.get("Class/Stream", "")).strip()
+            parent_name = str(row.get("Parent Name", "")).strip()
+            parent_phone = str(row.get("Parent Phone", "")).strip()
+            
+            if not student_name or student_name.lower() == "nan":
+                continue
+                
+            student_username = adm_no if adm_no and adm_no.lower() != "nan" else _generate_username(student_name, taken_usernames)
+            student_password = _generate_password()
+            
+            supabase.table("users").upsert({
+                "username": student_username,
+                "password": hash_password(student_password),
+                "role": "student",
+                "student_name": student_name
+            }, on_conflict="username").execute()
+            
+            supabase.table("students").upsert({
+                "username": student_username,
+                "student_full_name": student_name,
+                "created_at": datetime.now().isoformat()
+            }, on_conflict="username").execute()
+            
+            created.append({
+                "Name": student_name,
+                "Username": student_username,
+                "Password": student_password,
+                "Role": "Student"
+            })
+            
+            if parent_name and parent_name.lower() != "nan":
+                parent_username = parent_phone if parent_phone and parent_phone.lower() != "nan" else _generate_username(parent_name, taken_usernames)
+                parent_password = _generate_password()
+                
+                supabase.table("users").upsert({
+                    "username": parent_username,
+                    "password": hash_password(parent_password),
+                    "role": "parent",
+                    "student_name": student_name
+                }, on_conflict="username").execute()
+                
+                supabase.table("parents").upsert({
+                    "username": parent_username,
+                    "parent_name": parent_name,
+                    "child_names": student_name,
+                    "created_at": datetime.now().isoformat()
+                }, on_conflict="username").execute()
+                
+                created.append({
+                    "Name": parent_name,
+                    "Username": parent_username,
+                    "Password": parent_password,
+                    "Role": "Parent"
+                })
+                
+        except Exception as e:
+            errors.append(f"Row {idx+2}: {str(e)}")
+            
+    return {"created": created, "errors": errors}
+
+def generate_credentials_excel(created_list):
+    if not created_list:
+        return b""
+    df = pd.DataFrame(created_list)
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine='xlsxwriter') as writer:
+        df.to_excel(writer, index=False, sheet_name='Credentials')
+    return buffer.getvalue()
 def create_or_update_teacher(username, full_name, password):
     hashed = hash_password(password)
     existing = supabase.table("users").select("username").eq("username", username).execute()
@@ -8831,35 +9027,7 @@ For **every term**, the app expects 3 types of columns:
                                 for err in result["errors"]:
                                     st.write(err)
             
-            st.divider()
-            
-                            st.error("Could not find a name column. Use 'Full Name' or 'Name'.")
-                        else:
-                            if name_col_p != "full name":
-                                df_p = df_p.rename(columns={name_col_p: "full name"})
-
-                            st.write(f"**Detected {len(df_p)} rows.** Preview:")
-                            st.dataframe(df_p.head(5), use_container_width=True, hide_index=True)
-
-                            if st.button("🚀 Import Parents", type="primary", key="bulk_import_parents_btn"):
-                                with st.spinner("Creating parent accounts..."):
-                                    result = _bulk_import_users(df_p, "parent", "full name")
-
-                                st.success(f"✅ Created {len(result['created'])} parent accounts.")
-                                if result["skipped"]:
-                                    st.warning(f"⚠️ Skipped {len(result['skipped'])} rows.")
-                                if result["errors"]:
-                                    st.error(f"❌ {len(result['errors'])} rows had errors.")
-
-                                if result["created"]:
-                                    csv_bytes = _credentials_csv(result["created"])
-                                    st.download_button(
-                                        "⬇️ Download Credentials CSV",
-                                        data=csv_bytes,
-                                        file_name=f"Parent_Credentials_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
-                                        mime="text/csv",
-                                        key="bulk_parent_csv_dl",
-                                    )
-                    except Exception as e:
-                        st.error(f"Error reading file: {e}")
+                        st.divider()
             st.success("✅ All data is stored in Supabase — it persists across app restarts.")
+            
+                            
