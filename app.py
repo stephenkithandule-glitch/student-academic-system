@@ -724,6 +724,12 @@ def process_master_teacher_upload(uploaded_file):
             
         except Exception as e:
             errors.append(f"Teacher Row Error: {str(e)}")
+                # 4.5 CLEANUP: Remove the placeholder "FREE" subjects before distributing
+    for class_name in all_classes:
+        try:
+            supabase.table("tt_class_teacher").delete().eq("class_name", class_name).eq("subject_name", "FREE").execute()
+        except Exception:
+            pass
             
         # 5. THE SMART DISTRIBUTOR WITH DYNAMIC PERIODS
     total_subjects = len(teachers_by_subject.keys())
