@@ -8714,219 +8714,125 @@ For **every term**, the app expects 3 types of columns:
             st.write(f"**Academic Year:** {st.session_state.get('academic_year', '')}")
             st.write(f"**Current Term:** {st.session_state.get('current_term', '')}")
                 # ============================================================
-    # TAB 14: Bulk Import
+        # TAB 14: Bulk Import
     # ============================================================
     with tab_bulk:
         if st.session_state.user_role not in ["admin", "exams"]:
             st.info("🔒 Only administrators and examination officers can bulk-import accounts.")
         else:
-            st.subheader("📥 Bulk Import Accounts")
-            st.caption(
-                "Upload an Excel file to create accounts in bulk. "
-                "Passwords are auto-generated and shown once after import."
-            )
+            st.subheader("📦 Master Bulk Imports")
+            st.info("Download the templates, fill them out, and upload them here. This single file will create accounts, assign roles, and generate passwords.")
+            
+            col1, col2 = st.columns(2)
 
-            import_tab_teachers, import_tab_subjects, import_tab_classes, import_tab_periods, import_tab_students, import_tab_parents = st.tabs([
-                "👨‍🏫 Teachers",
-                "📖 Subjects",
-                "🏫 Classes",
-                "🕐 Periods",
-                "🎓 Students",
-                "👨‍👩‍👧 Parents",
-            ])
-                        # ---------- TEACHERS ----------
-            with import_tab_teachers:
-                st.markdown("### Upload Teachers")
-                st.caption(
-                    "Excel columns: **Full Name** (required) · **Subjects** (optional, comma-sep) · "
-                    "**Classes** (optional, pipe-sep). Creates a login account, a timetable teacher row, "
-                    "and class assignments — all in one import."
+            # --- TEMPLATE 1: TEACHERS & CLASSES ---
+            with col1:
+                st.markdown("### 👨‍🏫 Teacher & Class Template")
+                st.write("Creates teacher accounts and assigns their subjects. The system will automatically distribute classes based on the student list.")
+                
+                # 1. The Download Template (TWO SHEETS)
+                teacher_data = {
+                    "Teacher ID": ["TCH001", "TCH002"],
+                    "Teacher Name": ["John Kamau", "Mary Wanjiru"],
+                    "Subject": ["Maths", "English"]
+                }
+                
+                class_data = {
+                    "Class Name": ["Form 1 East", "Form 1 West", "Form 2 East", "Form 2 West"]
+                }
+                
+                df_teachers = pd.DataFrame(teacher_data)
+                df_classes = pd.DataFrame(class_data)
+                
+                buffer_t = io.BytesIO()
+                with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
+                    df_teachers.to_excel(writer, index=False, sheet_name='Teachers')
+                    df_classes.to_excel(writer, index=False, sheet_name='Classes')
+                
+                st.download_button(
+                    label="📥 Download Teacher & Class Template",
+                    data=buffer_t.getvalue(),
+                    file_name="Master_Teacher_Class_Template.xlsx",
+                    mime="application/vnd.ms-excel",
+                    use_container_width=True
                 )
-                teacher_file = st.file_uploader(
-                    "Teachers Excel",
-                    type=["xlsx", "xls"],
-                    key="bulk_teacher_file",
-                )
-                if teacher_file is not None:
-                    try:
-                        df_t = pd.read_excel(teacher_file)
-                        df_t.columns = [str(c).strip().lower() for c in df_t.columns]
-                        name_col_t = None
-                        for c in df_t.columns:
-                            if c in ["full name", "name", "teacher name", "full_name"]:
-                                name_col_t = c
-                                break
-                        if name_col_t is None:
-                            st.error("Could not find a name column. Use 'Full Name' or 'Name'.")
-                        else:
-                            if name_col_t != "full name":
-                                df_t = df_t.rename(columns={name_col_t: "full name"})
-
-                            st.write(f"**Detected {len(df_t)} rows.** Preview:")
-                            st.dataframe(df_t.head(5), use_container_width=True, hide_index=True)
-
-                            if st.button("🚀 Import Teachers", type="primary", key="bulk_import_teachers_btn"):
-                                with st.spinner("Creating teacher accounts + timetable rows + assignments..."):
-                                    result = _bulk_import_teachers_full(df_t)
-
-                                st.success(f"✅ Created {len(result['created'])} teacher accounts.")
-                                if result["skipped"]:
-                                    st.warning(f"⚠️ Skipped {len(result['skipped'])} rows.")
-                                if result["errors"]:
-                                    st.error(f"❌ {len(result['errors'])} rows had errors.")
-
-                                if result["created"]:
-                                    csv_bytes = _credentials_csv(result["created"])
-                                    st.download_button(
-                                        "⬇️ Download Credentials CSV",
-                                        data=csv_bytes,
-                                        file_name=f"Teacher_Credentials_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
-                                        mime="text/csv",
-                                        key="bulk_teacher_csv_dl",
-                                    )
-                    except Exception as e:
-                        st.error(f"Error reading file: {e}")
-
-                        # ---------- SUBJECTS ----------
-            with import_tab_subjects:
-                st.markdown("### Upload Subjects")
-                st.caption(
-                    "Excel columns: **Subject** · **Periods Per Week** · "
-                    "**Has Double** (yes/no) · **Requires Lab** (yes/no) · **Lab Type**"
-                )
-                subject_file = st.file_uploader("Subjects Excel", type=["xlsx", "xls"], key="bulk_subject_file")
-                if subject_file is not None:
-                    try:
-                        df_sub = pd.read_excel(subject_file)
-                        df_sub.columns = [str(c).strip().lower() for c in df_sub.columns]
-                        st.write(f"**Detected {len(df_sub)} rows.** Preview:")
-                        st.dataframe(df_sub.head(5), use_container_width=True, hide_index=True)
-
-                        if st.button("🚀 Import Subjects", type="primary", key="bulk_import_subjects_btn"):
-                            with st.spinner("Creating subjects..."):
-                                result = _bulk_import_subjects(df_sub)
-                            st.success(f"✅ Imported {len(result['created'])} subjects.")
+                
+                # 2. The Upload Area
+                st.markdown("**Upload Filled Teacher File:**")
+                uploaded_teachers = st.file_uploader("Choose Teacher Excel", type=["xlsx"], key="teacher_upload")
+                if uploaded_teachers:
+                    st.success("File loaded. Click below to process.")
+                    if st.button("Process Teacher Upload", type="primary"):
+                        with st.spinner("Creating classes, accounts, and auto-distributing..."):
+                            result = process_master_teacher_upload(uploaded_teachers)
+                            
+                            if result["created"]:
+                                st.success(f"✅ Successfully created {len(result['created'])} accounts!")
+                                excel_data = generate_credentials_excel(result["created"])
+                                st.download_button(
+                                    label="📥 Download Passwords (Excel)",
+                                    data=excel_data,
+                                    file_name="Teacher_Passwords.xlsx",
+                                    mime="application/vnd.ms-excel"
+                                )
                             if result["errors"]:
-                                st.error(f"❌ {len(result['errors'])} rows had errors.")
-                    except Exception as e:
-                        st.error(f"Error reading file: {e}")
+                                st.error("Some rows failed to upload:")
+                                for err in result["errors"]:
+                                    st.write(err)
 
-            # ---------- CLASSES ----------
-            with import_tab_classes:
-                st.markdown("### Upload Classes")
-                st.caption("Excel columns: **Class Name**")
-                class_file = st.file_uploader("Classes Excel", type=["xlsx", "xls"], key="bulk_class_file")
-                if class_file is not None:
-                    try:
-                        df_cls = pd.read_excel(class_file)
-                        df_cls.columns = [str(c).strip().lower() for c in df_cls.columns]
-                        st.write(f"**Detected {len(df_cls)} rows.** Preview:")
-                        st.dataframe(df_cls.head(5), use_container_width=True, hide_index=True)
-
-                        if st.button("🚀 Import Classes", type="primary", key="bulk_import_classes_btn"):
-                            with st.spinner("Creating classes..."):
-                                result = _bulk_import_classes(df_cls)
-                            st.success(f"✅ Imported {len(result['created'])} classes.")
+            # --- TEMPLATE 2: STUDENTS & PARENTS ---
+            with col2:
+                st.markdown("### 👨‍🎓 Student & Parent Template")
+                st.write("Creates student and parent accounts, links them, and feeds the Clerk/Matron.")
+                
+                # 1. The Download Template
+                student_data = {
+                    "Admission No": ["1023", "1024"],
+                    "Student Name": ["John Mwangi", "Mary Njeri"],
+                    "Class/Stream": ["Form 1 East", "Form 2 West"],
+                    "Parent Name": ["David Mwangi", "Jane Njeri"],
+                    "Parent Phone": ["0712345678", "0723456789"],
+                    "Parent Email": ["david@email.com", "jane@email.com"]
+                }
+                df_students = pd.DataFrame(student_data)
+                buffer_s = io.BytesIO()
+                with pd.ExcelWriter(buffer_s, engine='xlsxwriter') as writer:
+                    df_students.to_excel(writer, index=False, sheet_name='Students')
+                
+                st.download_button(
+                    label="📥 Download Student Template",
+                    data=buffer_s.getvalue(),
+                    file_name="Master_Student_Template.xlsx",
+                    mime="application/vnd.ms-excel",
+                    use_container_width=True
+                )
+                
+                # 2. The Upload Area
+                st.markdown("**Upload Filled Student File:**")
+                uploaded_students = st.file_uploader("Choose Student Excel", type=["xlsx"], key="student_upload")
+                if uploaded_students:
+                    st.success("File loaded. Click below to process.")
+                    if st.button("Process Student Upload", type="primary"):
+                        with st.spinner("Creating Student and Parent accounts..."):
+                            df_s = pd.read_excel(uploaded_students)
+                            result = process_master_student_upload(df_s)
+                            
+                            if result["created"]:
+                                st.success(f"✅ Successfully created {len(result['created'])} accounts!")
+                                excel_data = generate_credentials_excel(result["created"])
+                                st.download_button(
+                                    label="📥 Download Passwords (Excel)",
+                                    data=excel_data,
+                                    file_name="Student_Parent_Passwords.xlsx",
+                                    mime="application/vnd.ms-excel"
+                                )
                             if result["errors"]:
-                                st.error(f"❌ {len(result['errors'])} rows had errors.")
-                    except Exception as e:
-                        st.error(f"Error reading file: {e}")
-
-            # ---------- PERIODS ----------
-            with import_tab_periods:
-                st.markdown("### Upload Periods")
-                st.caption("Excel columns: **Period No** · **Start Time** · **End Time**")
-                period_file = st.file_uploader("Periods Excel", type=["xlsx", "xls"], key="bulk_period_file")
-                if period_file is not None:
-                    try:
-                        df_per = pd.read_excel(period_file)
-                        df_per.columns = [str(c).strip().lower() for c in df_per.columns]
-                        st.write(f"**Detected {len(df_per)} rows.** Preview:")
-                        st.dataframe(df_per.head(5), use_container_width=True, hide_index=True)
-
-                        if st.button("🚀 Import Periods", type="primary", key="bulk_import_periods_btn"):
-                            with st.spinner("Creating periods..."):
-                                result = _bulk_import_periods(df_per)
-                            st.success(f"✅ Imported {len(result['created'])} periods.")
-                            if result["errors"]:
-                                st.error(f"❌ {len(result['errors'])} rows had errors.")
-                    except Exception as e:
-                        st.error(f"Error reading file: {e}")
-
-                        # ---------- STUDENTS ----------
-            with import_tab_students:
-                st.markdown("### Upload Students")
-                st.caption(
-                    "Excel columns: **Full Name** (required) · **Stream** (optional) · "
-                    "**Username** (optional) · **Password** (optional)"
-                )
-                student_file = st.file_uploader(
-                    "Students Excel",
-                    type=["xlsx", "xls"],
-                    key="bulk_student_file",
-                )
-                if student_file is not None:
-                    try:
-                        df_s = pd.read_excel(student_file)
-                        df_s.columns = [str(c).strip().lower() for c in df_s.columns]
-                        name_col_s = None
-                        for c in df_s.columns:
-                            if c in ["full name", "name", "student name", "full_name"]:
-                                name_col_s = c
-                                break
-                        if name_col_s is None:
-                            st.error("Could not find a name column. Use 'Full Name' or 'Name'.")
-                        else:
-                            if name_col_s != "full name":
-                                df_s = df_s.rename(columns={name_col_s: "full name"})
-
-                            st.write(f"**Detected {len(df_s)} rows.** Preview:")
-                            st.dataframe(df_s.head(5), use_container_width=True, hide_index=True)
-
-                            if st.button("🚀 Import Students", type="primary", key="bulk_import_students_btn"):
-                                with st.spinner("Creating student accounts..."):
-                                    result = _bulk_import_users(df_s, "student", "full name")
-
-                                st.success(f"✅ Created {len(result['created'])} student accounts.")
-                                if result["skipped"]:
-                                    st.warning(f"⚠️ Skipped {len(result['skipped'])} rows.")
-                                if result["errors"]:
-                                    st.error(f"❌ {len(result['errors'])} rows had errors.")
-
-                                if result["created"]:
-                                    csv_bytes = _credentials_csv(result["created"])
-                                    st.download_button(
-                                        "⬇️ Download Credentials CSV",
-                                        data=csv_bytes,
-                                        file_name=f"Student_Credentials_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
-                                        mime="text/csv",
-                                        key="bulk_student_csv_dl",
-                                    )
-                    except Exception as e:
-                        st.error(f"Error reading file: {e}")
-
-            # ---------- PARENTS ----------
-            with import_tab_parents:
-                st.markdown("### Upload Parents")
-                st.caption(
-                    "Excel columns: **Full Name** (required) · **Children** (optional, pipe-separated) · "
-                    "**Username** (optional) · **Password** (optional)"
-                )
-                parent_file = st.file_uploader(
-                    "Parents Excel",
-                    type=["xlsx", "xls"],
-                    key="bulk_parent_file",
-                )
-                if parent_file is not None:
-                    try:
-                        df_p = pd.read_excel(parent_file)
-                        df_p.columns = [str(c).strip().lower() for c in df_p.columns]
-                        name_col_p = None
-                        for c in df_p.columns:
-                            if c in ["full name", "name", "parent name", "full_name", "guardian name"]:
-                                name_col_p = c
-                                break
-                        if name_col_p is None:
+                                st.error("Some rows failed to upload:")
+                                for err in result["errors"]:
+                                    st.write(err)
+            
+            st.divider()
+            
                             st.error("Could not find a name column. Use 'Full Name' or 'Name'.")
                         else:
                             if name_col_p != "full name":
