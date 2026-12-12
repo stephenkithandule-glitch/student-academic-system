@@ -626,66 +626,103 @@ def process_master_teacher_upload(df):
     created = []
     errors = []
     
-    # Get existing usernames to avoid duplicates
+    # 1. Get existing usernames
     try:
         existing = supabase.table("users").select("username").execute().data or []
         taken_usernames = {r["username"] for r in existing}
     except Exception:
         taken_usernames = set()
+        
+    # 2. Fetch all classes currently in the system (from the Timetable table)
+    # We use a set to get unique classes (e.g., Form 1 East, Form 2 West...)
+    try:
+        classes_data = supabase.table("tt_class_teacher").select("class_name").execute().data or []
+        all_classes = sorted(list(set([c["class_name"] for c in classes_data])))
+    except Exception:
+        all_classes = []
+        
+    if not all_classes:
+        return {"created": [], "errors": ["No classes found in the system. Please set up classes first."]}
 
+    # 3. Group teachers by subject
+    # Structure: {'Mathematics': [teacher1, teacher2], 'English': [teacher3]}
+    teachers_by_subject = {}
+    
     for idx, row in df.iterrows():
         try:
-            full_name = str(row.get("Full Name", "")).strip()
+            teacher_id = str(row.get("Teacher ID", "")).strip()
+            full_name = str(row.get("Teacher Name", "")).strip()
+            subject = str(row.get("Subject", "")).strip()
+            
             if not full_name or full_name.lower() == "nan":
                 continue
                 
-            subjects = str(row.get("Subjects", "")).strip()
-            role = str(row.get("Role", "subject_teacher")).strip().lower()
-            assigned_class = str(row.get("Assigned Class", "")).strip()
-            max_periods = int(row.get("Max Periods/Day", 6))
-            
-            # 1. Create User Account
-            username = _generate_username(full_name, taken_usernames)
+            username = teacher_id if teacher_id and teacher_id.lower() != "nan" else _generate_username(full_name, taken_usernames)
             password = _generate_password()
             hashed_pw = hash_password(password)
             
+            # Create User Account
             supabase.table("users").insert({
                 "username": username,
                 "password": hashed_pw,
                 "role": "teacher",
                 "student_name": full_name,
-                "teacher_type": role,
-                "assigned_class": assigned_class if role == "class_teacher" else None
+                "teacher_type": "subject_teacher"
             }).execute()
             
-            # 2. Create Timetable Teacher Record
+            # Create Timetable Teacher
             tt_res = supabase.table("tt_teachers").insert({
                 "full_name": full_name,
-                "subjects_taught": subjects,
-                "max_periods_per_day": max_periods
+                "subjects_taught": subject,
+                "max_periods_per_day": 6
             }).execute()
             
-            teacher_id = tt_res.data[0]["id"] if tt_res.data else None
+            teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
             
-            # 3. If it's a Class Teacher, link them to the class in the timetable table
-            if role == "class_teacher" and assigned_class and assigned_class.lower() != "n/a":
-                supabase.table("tt_class_teacher").insert({
-                    "class_name": assigned_class,
-                    "subject_name": "CLASS TEACHER",
-                    "teacher_id": teacher_id,
-                    "periods_per_week": 0
-                }).execute()
+            if subject not in teachers_by_subject:
+                teachers_by_subject[subject] = []
+            teachers_by_subject[subject].append({"id": teacher_tt_id, "name": full_name})
             
             created.append({
                 "Name": full_name,
                 "Username": username,
                 "Password": password,
-                "Role": role
+                "Role": "Teacher"
             })
             
         except Exception as e:
             errors.append(f"Row {idx+2}: {str(e)}")
             
+    # 4. THE SMART DISTRIBUTOR: Assign classes to teachers automatically
+    for subject, teacher_list in teachers_by_subject.items():
+        if not teacher_list:
+            continue
+            
+        num_teachers = len(teacher_list)
+        
+        # Loop through every class in the school
+        for class_index, class_name in enumerate(all_classes):
+            # Distribute classes using modulo math (e.g., Teacher 1 gets Class 1, 4, 7...)
+            teacher_assigned = teacher_list[class_index % num_teachers]
+            
+            # Check if this subject is already assigned for this class
+            existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).eq("subject_name", subject).execute()
+            
+            if existing.data:
+                # Update the existing row with the teacher
+                supabase.table("tt_class_teacher").update({
+                    "teacher_id": teacher_assigned["id"],
+                    "periods_per_week": 4
+                }).eq("id", existing.data[0]["id"]).execute()
+            else:
+                # Create a new row
+                supabase.table("tt_class_teacher").insert({
+                    "class_name": class_name,
+                    "subject_name": subject,
+                    "teacher_id": teacher_assigned["id"],
+                    "periods_per_week": 4
+                }).execute()
+
     return {"created": created, "errors": errors}
 
 
