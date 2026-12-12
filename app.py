@@ -622,53 +622,67 @@ def _credentials_csv(created_rows):
 # MASTER UPLOAD ENGINES
 # ============================================================
 
-def process_master_teacher_upload(df):
+def process_master_teacher_upload(uploaded_file):
     created = []
     errors = []
     
-    # 1. Get existing usernames
+    # 1. Read the single sheet
     try:
-        existing = supabase.table("users").select("username").execute().data or []
-        taken_usernames = {r["username"] for r in existing}
-    except Exception:
-        taken_usernames = set()
-        
-        # 2. Fetch all classes currently in the system
-    try:
-        classes_data = supabase.table("tt_class_teacher").select("class_name").execute().data or []
-        all_classes = sorted(list(set([c["class_name"] for c in classes_data])))
-    except Exception:
-        all_classes = []
+        df = pd.read_excel(uploaded_file)
+    except Exception as e:
+        return {"created": [], "errors": [f"Could not read the Excel file. Error: {e}"]}
 
-    # FALLBACK: If no classes exist in the timetable, extract them from the students table
-    if not all_classes:
-        try:
-            # Look at the students table to see what classes exist
-            students_data = supabase.table("students").select("*").execute().data or []
-            # We assume the student table has a 'class' or 'stream' column. 
-            # If not, we will just grab a default list.
-            all_classes = sorted(list(set([s.get("class_name", "Form 1 East") for s in students_data])))
+    # 2. Separate Teachers and Classes
+    all_classes = []
+    is_reading_classes = False
+    teacher_rows = []
+
+    for idx, row in df.iterrows():
+        teacher_id = str(row.get("Teacher ID", "")).strip()
+        teacher_name = str(row.get("Teacher Name", "")).strip()
+        
+        # Check if we have hit the CLASSES section
+        if teacher_id.upper() == "CLASSES:":
+            is_reading_classes = True
+            continue
             
-            # If we still have nothing, we will hardcode the classes from your screenshot as a fallback
-            if not all_classes:
-                all_classes = ["Form 1 East", "Form 1 West", "Form 2 East", "Form 2 West", "Form 3 East", "Form 3 West", "Form 4 East", "Form 4 West"]
-                
-            # Save these classes to the timetable table so the engine works
-            for cls in all_classes:
+        if is_reading_classes:
+            # We are now in the class section
+            class_name = teacher_name # The class name is in the Teacher Name column
+            if class_name and class_name.lower() != "nan":
+                all_classes.append(class_name)
+        else:
+            # We are in the teacher section
+            if teacher_name and teacher_name.lower() != "nan":
+                teacher_rows.append(row)
+
+    # 3. Create the classes in the system
+    for class_name in all_classes:
+        try:
+            existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).limit(1).execute()
+            if not existing.data:
                 supabase.table("tt_class_teacher").insert({
-                    "class_name": cls,
-                    "subject_name": "FREE", # Placeholder
+                    "class_name": class_name,
+                    "subject_name": "FREE",
                     "teacher_id": None,
                     "periods_per_week": 0
                 }).execute()
-                
         except Exception:
-            all_classes = ["Form 1 East", "Form 2 West"] # Ultimate fallback
+            pass
 
-    # 3. Create accounts and group teachers by subject
+    if not all_classes:
+        return {"created": [], "errors": ["No classes found in the file. Remember to put 'CLASSES:' below the teachers."]}
+
+    # 4. Process the Teachers and Auto-Distribute
+    try:
+        existing_users = supabase.table("users").select("username").execute().data or []
+        taken_usernames = {r["username"] for r in existing_users}
+    except Exception:
+        taken_usernames = set()
+
     teachers_by_subject = {}
     
-    for idx, row in df.iterrows():
+    for row in teacher_rows:
         try:
             teacher_id = str(row.get("Teacher ID", "")).strip()
             full_name = str(row.get("Teacher Name", "")).strip()
@@ -681,16 +695,14 @@ def process_master_teacher_upload(df):
             password = _generate_password()
             hashed_pw = hash_password(password)
             
-            # Create User Account
             supabase.table("users").insert({
                 "username": username,
                 "password": hashed_pw,
                 "role": "teacher",
                 "student_name": full_name,
-                "teacher_type": "subject_teacher" # We will update this later
+                "teacher_type": "subject_teacher" 
             }).execute()
             
-            # Create Timetable Teacher
             tt_res = supabase.table("tt_teachers").insert({
                 "full_name": full_name,
                 "subjects_taught": subject,
@@ -711,31 +723,26 @@ def process_master_teacher_upload(df):
             })
             
         except Exception as e:
-            errors.append(f"Row {idx+2}: {str(e)}")
+            errors.append(f"Teacher Row Error: {str(e)}")
             
-    # 4. THE SMART DISTRIBUTOR: Assign classes to teachers automatically
+    # 5. THE SMART DISTRIBUTOR
     for subject, teacher_list in teachers_by_subject.items():
         if not teacher_list:
             continue
             
         num_teachers = len(teacher_list)
         
-        # Loop through every class in the school
         for class_index, class_name in enumerate(all_classes):
-            # Distribute classes using modulo math
             teacher_assigned = teacher_list[class_index % num_teachers]
             
-            # Check if this subject is already in the class schedule
             existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).eq("subject_name", subject).execute()
             
             if existing.data:
-                # Update the existing row with the teacher
                 supabase.table("tt_class_teacher").update({
                     "teacher_id": teacher_assigned["id"],
                     "periods_per_week": 4
                 }).eq("id", existing.data[0]["id"]).execute()
             else:
-                # Create a new row
                 supabase.table("tt_class_teacher").insert({
                     "class_name": class_name,
                     "subject_name": subject,
@@ -9041,43 +9048,40 @@ For **every term**, the app expects 3 types of columns:
             
             col1, col2 = st.columns(2)
 
-            # --- TEMPLATE 1: TEACHERS & TIMETABLE ---
+                        # --- TEMPLATE 1: TEACHERS & CLASSES (SINGLE SHEET) ---
             with col1:
-                st.markdown("### 👨‍🏫 Teacher & Timetable Template")
+                st.markdown("### 👨‍🏫 Teacher & Class Template")
                 st.write("Creates teacher accounts and assigns their subjects. The system will automatically distribute classes based on the student list.")
                 
-                                # 1. The Download Template (NEW 3-COLUMN VERSION)
+                # 1. The Download Template (SINGLE TAB)
                 teacher_data = {
-                    "Teacher ID": ["TCH001", "TCH002"],
-                    "Teacher Name": ["John Kamau", "Mary Wanjiru"],
-                    "Subject": ["Maths", "English"]
+                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:"],
+                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "Form 1 East"],
+                    "Subject": ["Maths", "English", "", "Form 1 West"]
                 }
-                df_teachers = pd.DataFrame(teacher_data)
+                
+                df_template = pd.DataFrame(teacher_data)
+                
                 buffer_t = io.BytesIO()
                 with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
-                    df_teachers.to_excel(writer, index=False, sheet_name='Teachers')
-                df_teachers = pd.DataFrame(teacher_data)
-                buffer_t = io.BytesIO()
-                with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
-                    df_teachers.to_excel(writer, index=False, sheet_name='Teachers')
+                    df_template.to_excel(writer, index=False, sheet_name='Teachers')
                 
                 st.download_button(
-                    label="📥 Download Teacher Template",
+                    label="📥 Download Teacher & Class Template",
                     data=buffer_t.getvalue(),
-                    file_name="Master_Teacher_Template.xlsx",
+                    file_name="Master_Teacher_Class_Template.xlsx",
                     mime="application/vnd.ms-excel",
                     use_container_width=True
                 )
                 
-                                # 2. The Upload Area
+                # 2. The Upload Area
                 st.markdown("**Upload Filled Teacher File:**")
                 uploaded_teachers = st.file_uploader("Choose Teacher Excel", type=["xlsx"], key="teacher_upload")
                 if uploaded_teachers:
                     st.success("File loaded. Click below to process.")
                     if st.button("Process Teacher Upload", type="primary"):
-                        with st.spinner("Creating accounts and linking to Timetable..."):
-                            df_t = pd.read_excel(uploaded_teachers)
-                            result = process_master_teacher_upload(df_t)
+                        with st.spinner("Creating classes, accounts, and auto-distributing..."):
+                            result = process_master_teacher_upload(uploaded_teachers)
                             
                             if result["created"]:
                                 st.success(f"✅ Successfully created {len(result['created'])} accounts!")
