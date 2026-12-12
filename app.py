@@ -572,8 +572,13 @@ def _bulk_import_subjects(df):
                 created.append({"subject": subject_name, "action": "created"})
         except Exception as e:
             errors.append({"row": idx + 2, "subject": str(row.get("subject", "")), "error": str(e)})
-
+                # TEMPORARY DEBUG
+    if errors:
+        st.error(f"DEBUG - SYSTEM ERRORS: {errors}")
+        
     return {"created": created, "errors": errors}
+
+    
 
 
 def _bulk_import_periods(df):
