@@ -8947,7 +8947,7 @@ For **every term**, the app expects 3 types of columns:
                 
                 # --- THIS IS THE MISSING BUTTON ---
                 st.download_button(
-                    label="📥 Download Teacher & Class Template",
+                    label="📥 DOWNLOAD 2-SHEET TEMPLATE (NEW)",
                     data=buffer_t.getvalue(),
                     file_name="Master_Teacher_Class_Template.xlsx",
                     mime="application/vnd.ms-excel",
