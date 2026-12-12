@@ -704,14 +704,20 @@ def process_master_teacher_upload(uploaded_file):
                 "teacher_type": "subject_teacher" 
             }, on_conflict="username").execute()
             
-                                                # 2. Create Timetable Teacher (Always Insert)
-            tt_res = supabase.table("tt_teachers").insert({
-                "full_name": full_name,
-                "subjects_taught": subject,
-                "max_periods_per_day": 6
-            }).execute()
+                                                            # 2. Create Timetable Teacher (ALWAYS INSERT / CHECK FIRST)
+            existing_tt = supabase.table("tt_teachers").select("id").eq("full_name", full_name).execute()
             
-            teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
+            if existing_tt.data:
+                # If the teacher exists, just get their ID
+                teacher_tt_id = existing_tt.data[0]["id"]
+            else:
+                # If they don't exist, insert them
+                tt_res = supabase.table("tt_teachers").insert({
+                    "full_name": full_name,
+                    "subjects_taught": subject,
+                    "max_periods_per_day": 6
+                }).execute()
+                teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
             
             if subject not in teachers_by_subject:
                 teachers_by_subject[subject] = []
@@ -2464,16 +2470,28 @@ def tt_advisor_analyse(teachers, classes, assignments, subjects):
                 "(except Free Study & Assembly)."
             )
 
-    # ---- 5. Aggregate capacity vs demand ----
-    total_demand = sum(teacher_loads.values())
+        # ---- 5. Aggregate capacity vs demand (FIXED LOGIC) ----
+    # Total demand is simply the number of classes × the max slots per week (usually 40)
+    try:
+        periods_rows = supabase.table("tt_periods").select("period_no").eq("is_break", False).execute().data or []
+        num_periods = len(periods_rows)
+    except Exception:
+        num_periods = 8
+    
+    max_slots_per_class = len(days) * num_periods
+    total_demand = len(classes) * max_slots_per_class
+    
+    # Capacity is how many periods all teachers combined can teach
     total_capacity = sum(
         int(t.get("max_periods_per_day") or 6) * len(days) for t in teachers
     )
+    
+    # We only block if there is a genuine capacity issue
     if teachers and total_capacity < total_demand:
         issues.append(
             f"Total teacher capacity is **{total_capacity} periods/week** "
             f"but total demand is **{total_demand}**. "
-            f"Add more teachers or reduce subjects."
+            f"Add more teachers or reduce classes."
         )
 
     notes.append(
