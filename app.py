@@ -647,8 +647,8 @@ def process_master_teacher_upload(uploaded_file):
             continue
             
         if is_reading_classes:
-            # We are now in the class section
-            class_name = teacher_name # The class name is in the Teacher Name column
+            # We are now in the class section. Read from Column 1 (Teacher ID)
+            class_name = teacher_id 
             if class_name and class_name.lower() != "nan":
                 all_classes.append(class_name)
         else:
@@ -9055,9 +9055,9 @@ For **every term**, the app expects 3 types of columns:
                 
                 # 1. The Download Template (SINGLE TAB)
                 teacher_data = {
-                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:"],
-                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "Form 1 East"],
-                    "Subject": ["Maths", "English", "", "Form 1 West"]
+                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "Form 2 East"],
+                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", ""],
+                    "Subject": ["Maths", "English", "", "", "", "", ""]
                 }
                 
                 df_template = pd.DataFrame(teacher_data)
