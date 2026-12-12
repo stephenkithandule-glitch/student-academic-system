@@ -633,8 +633,7 @@ def process_master_teacher_upload(df):
     except Exception:
         taken_usernames = set()
         
-    # 2. Fetch all classes currently in the system (from the Timetable table)
-    # We use a set to get unique classes (e.g., Form 1 East, Form 2 West...)
+    # 2. Fetch all classes currently in the system (Created by the Student Upload)
     try:
         classes_data = supabase.table("tt_class_teacher").select("class_name").execute().data or []
         all_classes = sorted(list(set([c["class_name"] for c in classes_data])))
@@ -642,10 +641,9 @@ def process_master_teacher_upload(df):
         all_classes = []
         
     if not all_classes:
-        return {"created": [], "errors": ["No classes found in the system. Please set up classes first."]}
+        return {"created": [], "errors": ["No classes found in the system. Please upload students first to create classes."]}
 
-    # 3. Group teachers by subject
-    # Structure: {'Mathematics': [teacher1, teacher2], 'English': [teacher3]}
+    # 3. Create accounts and group teachers by subject
     teachers_by_subject = {}
     
     for idx, row in df.iterrows():
@@ -667,7 +665,7 @@ def process_master_teacher_upload(df):
                 "password": hashed_pw,
                 "role": "teacher",
                 "student_name": full_name,
-                "teacher_type": "subject_teacher"
+                "teacher_type": "subject_teacher" # We will update this later
             }).execute()
             
             # Create Timetable Teacher
@@ -702,10 +700,10 @@ def process_master_teacher_upload(df):
         
         # Loop through every class in the school
         for class_index, class_name in enumerate(all_classes):
-            # Distribute classes using modulo math (e.g., Teacher 1 gets Class 1, 4, 7...)
+            # Distribute classes using modulo math
             teacher_assigned = teacher_list[class_index % num_teachers]
             
-            # Check if this subject is already assigned for this class
+            # Check if this subject is already in the class schedule
             existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).eq("subject_name", subject).execute()
             
             if existing.data:
@@ -9029,14 +9027,16 @@ For **every term**, the app expects 3 types of columns:
                 st.markdown("### 👨‍🏫 Teacher & Timetable Template")
                 st.write("Creates teacher accounts, assigns their roles (Class or Subject), and links them to classes.")
                 
-                # 1. The Download Template
+                                # 1. The Download Template (NEW 3-COLUMN VERSION)
                 teacher_data = {
-                    "Full Name": ["John Kamau", "Mary Wanjiru"],
-                    "Subjects": ["Maths, Physics", "English"], 
-                    "Role": ["class_teacher", "subject_teacher"], 
-                    "Assigned Class": ["Form 1 East", "N/A"], 
-                    "Max Periods/Day": [5, 5]
+                    "Teacher ID": ["TCH001", "TCH002"],
+                    "Teacher Name": ["John Kamau", "Mary Wanjiru"],
+                    "Subject": ["Maths", "English"]
                 }
+                df_teachers = pd.DataFrame(teacher_data)
+                buffer_t = io.BytesIO()
+                with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
+                    df_teachers.to_excel(writer, index=False, sheet_name='Teachers')
                 df_teachers = pd.DataFrame(teacher_data)
                 buffer_t = io.BytesIO()
                 with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
