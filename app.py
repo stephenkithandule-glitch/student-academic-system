@@ -725,7 +725,17 @@ def process_master_teacher_upload(uploaded_file):
         except Exception as e:
             errors.append(f"Teacher Row Error: {str(e)}")
             
-    # 5. THE SMART DISTRIBUTOR
+        # 5. THE SMART DISTRIBUTOR WITH DYNAMIC PERIODS
+    total_subjects = len(teachers_by_subject.keys())
+    
+    # Calculate periods per week dynamically. 
+    # A standard week has 40 slots. If there are 10 subjects, each gets 4 periods.
+    if total_subjects > 0:
+        # We use min() to ensure no subject gets more than 8 periods a week
+        calculated_periods = min(8, 40 // total_subjects) 
+    else:
+        calculated_periods = 4
+
     for subject, teacher_list in teachers_by_subject.items():
         if not teacher_list:
             continue
@@ -740,14 +750,14 @@ def process_master_teacher_upload(uploaded_file):
             if existing.data:
                 supabase.table("tt_class_teacher").update({
                     "teacher_id": teacher_assigned["id"],
-                    "periods_per_week": 4
+                    "periods_per_week": calculated_periods
                 }).eq("id", existing.data[0]["id"]).execute()
             else:
                 supabase.table("tt_class_teacher").insert({
                     "class_name": class_name,
                     "subject_name": subject,
                     "teacher_id": teacher_assigned["id"],
-                    "periods_per_week": 4
+                    "periods_per_week": calculated_periods
                 }).execute()
 
     return {"created": created, "errors": errors}
