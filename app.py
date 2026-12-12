@@ -695,13 +695,26 @@ def process_master_teacher_upload(uploaded_file):
             password = _generate_password()
             hashed_pw = hash_password(password)
             
-            supabase.table("users").insert({
+                        # UPSERT: Update if exists, Insert if new
+            supabase.table("users").upsert({
                 "username": username,
                 "password": hashed_pw,
                 "role": "teacher",
                 "student_name": full_name,
                 "teacher_type": "subject_teacher" 
-            }).execute()
+            }, on_conflict="username").execute()
+            
+            # Check if the teacher is already in the timetable table to avoid duplicates
+            existing_tt = supabase.table("tt_teachers").select("id").eq("full_name", full_name).execute()
+            if existing_tt.data:
+                teacher_tt_id = existing_tt.data[0]["id"]
+            else:
+                tt_res = supabase.table("tt_teachers").insert({
+                    "full_name": full_name,
+                    "subjects_taught": subject,
+                    "max_periods_per_day": 6
+                }).execute()
+                teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
             
             tt_res = supabase.table("tt_teachers").insert({
                 "full_name": full_name,
