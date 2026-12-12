@@ -491,9 +491,9 @@ def _ensure_subject_exists(subject_name, periods_per_week=3):
 def _assign_teacher_to_class(teacher_full_name, subject_name, class_name, periods_per_week=3):
     """Create/update a tt_class_teacher row linking teacher + subject + class."""
     try:
-        t = supabase.table("tt_teachers").select("id").eq("full_name", teacher_full_name).execute()
+        t = supabase.table("").select("id").eq("full_name", teacher_full_name).execute()
         if not t.data:
-            return f"Teacher {teacher_full_name} not found in tt_teachers"
+            return f"Teacher {teacher_full_name} not found in "
         teacher_id = t.data[0]["id"]
 
         _ensure_subject_exists(subject_name, periods_per_week)
@@ -704,22 +704,24 @@ def process_master_teacher_upload(uploaded_file):
                 "teacher_type": "subject_teacher" 
             }, on_conflict="username").execute()
             
-                        # 2. Create/Update Timetable Teacher (TT Table)
-            tt_res = supabase.table("tt_teachers").upsert({
-                "full_name": full_name,
-                "subjects_taught": subject,
-                "max_periods_per_day": 6
-            }, on_conflict="full_name").execute()
+                                    # 2. Create/Update Timetable Teacher (SAFE METHOD)
+            existing_tt = supabase.table("tt_teachers").select("id").eq("full_name", full_name).execute()
             
-            teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
-            
-            tt_res = supabase.table("tt_teachers").insert({
-                "full_name": full_name,
-                "subjects_taught": subject,
-                "max_periods_per_day": 6
-            }).execute()
-            
-            teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
+            if existing_tt.data:
+                # Teacher exists in the timetable. Update them.
+                teacher_tt_id = existing_tt.data[0]["id"]
+                supabase.table("tt_teachers").update({
+                    "subjects_taught": subject,
+                    "max_periods_per_day": 6
+                }).eq("id", teacher_tt_id).execute()
+            else:
+                # Teacher doesn't exist. Create them.
+                tt_res = supabase.table("tt_teachers").insert({
+                    "full_name": full_name,
+                    "subjects_taught": subject,
+                    "max_periods_per_day": 6
+                }).execute()
+                teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
             
             if subject not in teachers_by_subject:
                 teachers_by_subject[subject] = []
@@ -1760,7 +1762,7 @@ def tt_get_subjects():
 def tt_get_teachers():
     """Return all teachers."""
     try:
-        result = supabase.table("tt_teachers").select("*").order("full_name").execute()
+        result = supabase.table("").select("*").order("full_name").execute()
         return result.data or []
     except Exception:
         return []
@@ -1768,24 +1770,24 @@ def tt_get_teachers():
 
 def tt_create_or_update_teacher(full_name, subjects_taught, max_periods_per_day=6):
     """Create a teacher, or update if the name already exists."""
-    existing = supabase.table("tt_teachers").select("id").eq("full_name", full_name.strip()).execute()
+    existing = supabase.table("").select("id").eq("full_name", full_name.strip()).execute()
     payload = {
         "full_name": full_name.strip(),
         "subjects_taught": subjects_taught.strip(),
         "max_periods_per_day": int(max_periods_per_day),
     }
     if existing.data:
-        supabase.table("tt_teachers").update(payload).eq("id", existing.data[0]["id"]).execute()
+        supabase.table("").update(payload).eq("id", existing.data[0]["id"]).execute()
         return existing.data[0]["id"]
     else:
-        result = supabase.table("tt_teachers").insert(payload).execute()
+        result = supabase.table("").insert(payload).execute()
         return result.data[0]["id"] if result.data else None
 
 
 def tt_delete_teacher(teacher_id):
     """Delete a teacher. Their class assignments revert to NULL."""
     try:
-        supabase.table("tt_teachers").delete().eq("id", teacher_id).execute()
+        supabase.table("").delete().eq("id", teacher_id).execute()
     except Exception:
         pass
 
@@ -1844,7 +1846,7 @@ def tt_generate_timetable(max_seconds=300):
     from ortools.sat.python import cp_model
 
     # ---- Read inputs ----
-    teachers = supabase.table("tt_teachers").select("*").execute().data or []
+    teachers = supabase.table("").select("*").execute().data or []
     subjects = supabase.table("tt_subjects").select("*").execute().data or []
     assignments = supabase.table("tt_class_teacher").select("*").execute().data or []
     periods, breaks = tt_get_periods()
@@ -2308,7 +2310,7 @@ def tt_generate_pdf(rows, title, school_name, teacher_map):
 def tt_teacher_load_report():
     """Calculate each teacher's weekly load from assignments."""
     try:
-        teachers = supabase.table("tt_teachers").select("*").execute().data or []
+        teachers = supabase.table("").select("*").execute().data or []
         assignments = supabase.table("tt_class_teacher").select("*").execute().data or []
 
         teacher_by_id = {t["id"]: t for t in teachers}
