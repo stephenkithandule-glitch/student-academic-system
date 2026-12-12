@@ -704,24 +704,14 @@ def process_master_teacher_upload(uploaded_file):
                 "teacher_type": "subject_teacher" 
             }, on_conflict="username").execute()
             
-                                    # 2. Create/Update Timetable Teacher (SAFE METHOD)
-            existing_tt = supabase.table("tt_teachers").select("id").eq("full_name", full_name).execute()
+                                                # 2. Create Timetable Teacher (Always Insert)
+            tt_res = supabase.table("tt_teachers").insert({
+                "full_name": full_name,
+                "subjects_taught": subject,
+                "max_periods_per_day": 6
+            }).execute()
             
-            if existing_tt.data:
-                # Teacher exists in the timetable. Update them.
-                teacher_tt_id = existing_tt.data[0]["id"]
-                supabase.table("tt_teachers").update({
-                    "subjects_taught": subject,
-                    "max_periods_per_day": 6
-                }).eq("id", teacher_tt_id).execute()
-            else:
-                # Teacher doesn't exist. Create them.
-                tt_res = supabase.table("tt_teachers").insert({
-                    "full_name": full_name,
-                    "subjects_taught": subject,
-                    "max_periods_per_day": 6
-                }).execute()
-                teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
+            teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
             
             if subject not in teachers_by_subject:
                 teachers_by_subject[subject] = []
