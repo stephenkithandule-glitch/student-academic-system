@@ -6738,7 +6738,7 @@ elif page == "📊 Fee Reports":
 # ============================================================
 
 elif page == "📊 Teacher Load Report":
-        if st.session_state.user_role not in ["admin", "exams", "it_officer"]:
+    if st.session_state.user_role not in ["admin", "exams", "it_officer"]:
         st.error("🔒 You don't have access to this page.")
         st.stop()
 
