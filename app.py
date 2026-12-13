@@ -4837,6 +4837,53 @@ if page == "Dashboard":
     with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
+            # ============================================================
+        # LIVE TEACHER TIMETABLE
+        # ============================================================
+        st.markdown("---")
+        st.subheader("📅 My Live Timetable")
+        
+        try:
+            # 1. Find the teacher's ID from the timetable table
+            teacher_name = st.session_state.get('student_name', '')
+            tt_teacher = supabase.table("tt_teachers").select("id").eq("full_name", teacher_name).execute().data
+            
+            if tt_teacher:
+                teacher_id = tt_teacher[0]["id"]
+                
+                # 2. Fetch their timetable slots
+                my_slots = supabase.table("tt_generated").select("*").eq("teacher_id", teacher_id).execute().data or []
+                
+                if my_slots:
+                    # 3. Build the grid (Days as columns, Periods as rows)
+                    import pandas as pd
+                    
+                    # Get all periods and days sorted
+                    periods = sorted(list(set([s["period_no"] for s in my_slots])))
+                    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+                    
+                    # Create the grid dictionary
+                    grid_data = []
+                    for p in periods:
+                        row = {"Period": p}
+                        for d in days:
+                            # Find the slot for this period and day
+                            slot = next((s for s in my_slots if s["period_no"] == p and s["day_of_week"] == d), None)
+                            if slot:
+                                row[d] = f"{slot['subject_name']} ({slot['class_name']})"
+                            else:
+                                row[d] = "—"
+                        grid_data.append(row)
+                    
+                    df_grid = pd.DataFrame(grid_data)
+                    st.dataframe(df_grid, use_container_width=True, hide_index=True)
+                else:
+                    st.info("No timetable has been generated for you yet. Please contact the Principal.")
+            else:
+                st.warning("Your teacher profile is not linked to the timetable engine yet.")
+        except Exception as e:
+            st.error(f"Could not load timetable: {e}")
+        # ============================================================
 
     # 7. Recent Activity Feed
     st.markdown("#### 🕐 Recent Activity")
