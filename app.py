@@ -655,7 +655,7 @@ def process_master_teacher_upload(uploaded_file):
             current_section = "ROOMS"
             continue
             
-                if current_section == "TEACHERS":
+        if current_section == "TEACHERS":
             if col_b and col_b.lower() != "nan":
                 teacher_rows.append(row)
                 
