@@ -4818,68 +4818,55 @@ if page == "Dashboard":
         
     st.markdown("<br><br>", unsafe_allow_html=True)
 
+    
+    # ... (Teacher Header, KPI Cards, Charts) ...
+
     # 6. Quick Actions
     st.markdown("#### ⚡ Quick Actions")
-    qa1, qa2, qa3, qa4, qa5, qa6 = st.columns(6)
-    
-    btn_style = """
-    <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
-        <div style="font-size: 24px;">{}</div>
-        <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
-    </div>
-    """
-    
-    with qa1: st.markdown(btn_style.format("#3B82F6", "📄", "Print Reports"), unsafe_allow_html=True)
-    with qa2: st.markdown(btn_style.format("#10B981", "🏆", "Merit List"), unsafe_allow_html=True)
-    with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View P&L"), unsafe_allow_html=True)
-    with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Notify"), unsafe_allow_html=True)
-    with qa5: st.markdown(btn_style.format("#14B8A6", "✅", "Approve Marks"), unsafe_allow_html=True)
-    with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
+    qa1, qa2, qa3, qa4 = st.columns(4)
+    with qa1: st.markdown(btn_style.format("#3B82F6", "📝", "Enter Marks"), unsafe_allow_html=True)
+    with qa2: st.markdown(btn_style.format("#10B981", "📋", "View Class List"), unsafe_allow_html=True)
+    with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View Analytics"), unsafe_allow_html=True)
+    with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Post Assignment"), unsafe_allow_html=True)
 
-    st.markdown("<br>", unsafe_allow_html=True)
-            # ============================================================
-                # ============================================================
-        # LIVE TEACHER TIMETABLE
-        # ============================================================
-        st.markdown("---")
-        st.subheader("📅 My Live Timetable")
+    # ============================================================
+    # LIVE TEACHER TIMETABLE (PASTE HERE)
+    # ============================================================
+    st.markdown("---")
+    st.subheader("📅 My Live Timetable")
+    
+    try:
+        teacher_name = st.session_state.get('student_name', '')
+        tt_teacher = supabase.table("tt_teachers").select("id").eq("full_name", teacher_name).execute().data
         
-        try:
-            # 1. Find the teacher's ID from the timetable table
-            teacher_name = st.session_state.get('student_name', '')
-            tt_teacher = supabase.table("tt_teachers").select("id").eq("full_name", teacher_name).execute().data
+        if tt_teacher:
+            teacher_id = tt_teacher[0]["id"]
+            my_slots = supabase.table("tt_generated").select("*").eq("teacher_id", teacher_id).execute().data or []
             
-            if tt_teacher:
-                teacher_id = tt_teacher[0]["id"]
+            if my_slots:
+                import pandas as pd
+                periods = sorted(list(set([s["period_no"] for s in my_slots])))
+                days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
                 
-                # 2. Fetch their timetable slots
-                my_slots = supabase.table("tt_generated").select("*").eq("teacher_id", teacher_id).execute().data or []
+                grid_data = []
+                for p in periods:
+                    row = {"Period": p}
+                    for d in days:
+                        slot = next((s for s in my_slots if s["period_no"] == p and s["day_of_week"] == d), None)
+                        if slot:
+                            row[d] = f"{slot['subject_name']} ({slot['class_name']})"
+                        else:
+                            row[d] = "—"
+                    grid_data.append(row)
                 
-                if my_slots:
-                    import pandas as pd
-                    periods = sorted(list(set([s["period_no"] for s in my_slots])))
-                    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
-                    
-                    grid_data = []
-                    for p in periods:
-                        row = {"Period": p}
-                        for d in days:
-                            slot = next((s for s in my_slots if s["period_no"] == p and s["day_of_week"] == d), None)
-                            if slot:
-                                row[d] = f"{slot['subject_name']} ({slot['class_name']})"
-                            else:
-                                row[d] = "—"
-                        grid_data.append(row)
-                    
-                    df_grid = pd.DataFrame(grid_data)
-                    st.dataframe(df_grid, use_container_width=True, hide_index=True)
-                else:
-                    st.info("No timetable has been generated for you yet.")
+                df_grid = pd.DataFrame(grid_data)
+                st.dataframe(df_grid, use_container_width=True, hide_index=True)
             else:
-                st.warning("Your teacher profile is not linked to the timetable engine yet.")
-        except Exception as e:
-            st.error(f"Could not load timetable: {e}")
-        # ============================================================
+                st.info("No timetable generated yet.")
+        else:
+            st.warning("Your teacher profile is not linked.")
+    except Exception as e:
+        st.error(f"Could not load timetable: {e}")
 
     # 7. Recent Activity Feed
     st.markdown("#### 🕐 Recent Activity")
