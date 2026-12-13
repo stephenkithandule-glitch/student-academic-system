@@ -621,7 +621,7 @@ def _credentials_csv(created_rows):
 # MASTER UPLOAD ENGINES
 # ============================================================
 
-def def process_master_teacher_upload(uploaded_file):
+def process_master_teacher_upload(uploaded_file):
     created = []
     errors = []
     
