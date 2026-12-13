@@ -762,7 +762,12 @@ def process_master_teacher_upload(uploaded_file):
             pass
 
         # 7. THE SMART DISTRIBUTOR (Max 6 classes per teacher)
+        # CLEAR OLD ASSIGNMENTS FIRST
     for class_name in all_classes:
+        try:
+            supabase.table("tt_class_teacher").delete().eq("class_name", class_name).execute()
+        except Exception:
+            pass:
         for subject, teacher_list in teachers_by_subject.items():
             if not teacher_list:
                 continue
