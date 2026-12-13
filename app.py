@@ -706,9 +706,9 @@ def process_master_teacher_upload(uploaded_file):
 
     if not all_classes:
         return {"created": [], "errors": ["No classes found. Ensure 'CLASSES:' is in the Teacher ID column."]}
-        def process_master_teacher_upload(uploaded_file):
-    created = []
-    errors = []
+    def process_master_teacher_upload(uploaded_file):
+        created = []
+        errors = []
     
     # 1. Read the SINGLE sheet
     try:
