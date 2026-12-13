@@ -655,14 +655,23 @@ def process_master_teacher_upload(uploaded_file):
             current_section = "ROOMS"
             continue
             
-        if current_section == "TEACHERS":
+                if current_section == "TEACHERS":
             if col_b and col_b.lower() != "nan":
                 teacher_rows.append(row)
+                
         elif current_section == "CLASSES":
             if col_a and col_a.lower() != "nan":
                 all_classes.append(col_a)
+                
         elif current_section == "SUBJECTS":
-            elif current_section == "ROOMS":
+            if col_a and col_a.lower() != "nan":
+                try:
+                    periods = int(float(col_d)) if col_d and col_d.lower() != "nan" else 4
+                except:
+                    periods = 4
+                subjects_dict[col_a] = periods
+                
+        elif current_section == "ROOMS":
             if col_a and col_a.lower() != "nan":
                 room_name = col_a
                 try:
