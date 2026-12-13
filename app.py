@@ -4838,6 +4838,7 @@ if page == "Dashboard":
 
     st.markdown("<br>", unsafe_allow_html=True)
             # ============================================================
+                # ============================================================
         # LIVE TEACHER TIMETABLE
         # ============================================================
         st.markdown("---")
@@ -4855,19 +4856,14 @@ if page == "Dashboard":
                 my_slots = supabase.table("tt_generated").select("*").eq("teacher_id", teacher_id).execute().data or []
                 
                 if my_slots:
-                    # 3. Build the grid (Days as columns, Periods as rows)
                     import pandas as pd
-                    
-                    # Get all periods and days sorted
                     periods = sorted(list(set([s["period_no"] for s in my_slots])))
                     days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
                     
-                    # Create the grid dictionary
                     grid_data = []
                     for p in periods:
                         row = {"Period": p}
                         for d in days:
-                            # Find the slot for this period and day
                             slot = next((s for s in my_slots if s["period_no"] == p and s["day_of_week"] == d), None)
                             if slot:
                                 row[d] = f"{slot['subject_name']} ({slot['class_name']})"
@@ -4878,7 +4874,7 @@ if page == "Dashboard":
                     df_grid = pd.DataFrame(grid_data)
                     st.dataframe(df_grid, use_container_width=True, hide_index=True)
                 else:
-                    st.info("No timetable has been generated for you yet. Please contact the Principal.")
+                    st.info("No timetable has been generated for you yet.")
             else:
                 st.warning("Your teacher profile is not linked to the timetable engine yet.")
         except Exception as e:
