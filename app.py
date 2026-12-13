@@ -5928,7 +5928,7 @@ elif page == "My Profile":
 # ============================================================
 
 elif page == "💰 Fee Structure":
-    if st.session_state.user_role not in ["admin", "clerk"]:
+        if st.session_state.user_role not in ["admin", "clerk"]:
         st.error("🔒 You don't have access to fee pages.")
         st.stop()
     st.subheader("💰 Fee Structure")
