@@ -4870,7 +4870,7 @@ if page == "Dashboard":
                     grid_data.append(row)
                 
                 df_grid = pd.DataFrame(grid_data)
-                st.dataframe(df_grid, use_container_width=True, hide_index=True
+                st.dataframe(df_grid, use_container_width=True, hide_index=True)
                 
                 # --- PDF DOWNLOAD BUTTON ---
                 import io
