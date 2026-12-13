@@ -8956,14 +8956,28 @@ For **every term**, the app expects 3 types of columns:
             # --- TEMPLATE 1: TEACHERS & CLASSES ---
             with col1:
                 st.markdown("### 👨‍🏫 Teacher & Class Template")
-                st.write("Creates teacher accounts and assigns their subjects. The system will automatically distribute classes based on the student list.")
+                                st.write("Creates teacher accounts and assigns their subjects. The system will automatically distribute classes based on the student list.")
                 
-                                                # 1. The Download Template (TWO SHEETS)
+                # 1. The Download Template (SINGLE TAB)
                 teacher_data = {
-                    "Teacher ID": ["TCH001", "TCH002"],
-                    "Teacher Name": ["John Kamau", "Mary Wanjiru"],
-                    "Subject": ["Maths", "English"]
+                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West"],
+                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", ""],
+                    "Subject": ["Maths", "English", "", "", "", ""]
                 }
+                
+                df_template = pd.DataFrame(teacher_data)
+                
+                buffer_t = io.BytesIO()
+                with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
+                    df_template.to_excel(writer, index=False, sheet_name='Teachers')
+                
+                st.download_button(
+                    label="📥 Download Teacher & Class Template",
+                    data=buffer_t.getvalue(),
+                    file_name="Master_Teacher_Class_Template.xlsx",
+                    mime="application/vnd.ms-excel",
+                    use_container_width=True
+                )
                 
                 class_data = {
                     "Class Name": ["Form 1 East", "Form 1 West", "Form 2 East", "Form 2 West"]
