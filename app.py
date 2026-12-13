@@ -716,28 +716,24 @@ def process_master_teacher_upload(uploaded_file):
     except Exception as e:
         return {"created": [], "errors": [f"Could not read the Excel file. Error: {e}"]}
 
-    # ============================================================
+        # ============================================================
     # THE CLEAN SLATE PROTOCOL (Auto-Delete Old Data)
     # ============================================================
     try:
         # Delete old class-teacher assignments
-        supabase.table("tt_class_teacher").delete().neq("id", "00000000-0000-0000-0000-000000000000").execute()
+        supabase.table("tt_class_teacher").delete().neq("class_name", "IMPOSSIBLE_CLASS_NAME").execute()
         
         # Delete old subjects
-        supabase.table("tt_subjects").delete().neq("id", "00000000-0000-0000-0000-000000000000").execute()
+        supabase.table("tt_subjects").delete().neq("subject_name", "IMPOSSIBLE_SUBJECT_NAME").execute()
         
         # Delete old rooms
-        supabase.table("tt_rooms").delete().neq("id", "00000000-0000-0000-0000-000000000000").execute()
+        supabase.table("tt_rooms").delete().neq("room_name", "IMPOSSIBLE_ROOM_NAME").execute()
         
         # Delete old generated timetable grids
-        supabase.table("tt_generated").delete().neq("id", "00000000-0000-0000-0000-000000000000").execute()
+        supabase.table("tt_generated").delete().neq("class_name", "IMPOSSIBLE_CLASS_NAME").execute()
     except Exception as e:
         errors.append(f"Cleanup Error: {str(e)}")
     # ============================================================
-    
-    # 2. Separate into Sections
-    teacher_rows = []
-    # ... (the rest of your code continues here) ...
 
     # 3. Create Classes in Timetable
     for class_name in all_classes:
