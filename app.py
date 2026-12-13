@@ -621,7 +621,7 @@ def _credentials_csv(created_rows):
 # MASTER UPLOAD ENGINES
 # ============================================================
 
-def process_master_teacher_upload(uploaded_file):
+def def process_master_teacher_upload(uploaded_file):
     created = []
     errors = []
     
@@ -631,31 +631,46 @@ def process_master_teacher_upload(uploaded_file):
     except Exception as e:
         return {"created": [], "errors": [f"Could not read the Excel file. Error: {e}"]}
 
-    # 2. Separate Teachers and Classes
-    all_classes = []
-    is_reading_classes = False
+    # 2. Separate into Sections
     teacher_rows = []
+    all_classes = []
+    subjects_dict = {}
+    
+    current_section = "TEACHERS"
 
     for idx, row in df.iterrows():
-        teacher_id = str(row.get("Teacher ID", "")).strip()
-        teacher_name = str(row.get("Teacher Name", "")).strip()
+        col_a = str(row.get("Teacher ID", "")).strip()
+        col_b = str(row.get("Teacher Name", "")).strip()
+        col_c = str(row.get("Subject", "")).strip()
+        col_d = str(row.get("Periods/Week", "")).strip()
         
-        if teacher_id.upper() == "CLASSES:":
-            is_reading_classes = True
+        # Check section markers
+        if col_a.upper() == "CLASSES:":
+            current_section = "CLASSES"
+            continue
+        if col_a.upper() == "SUBJECTS:":
+            current_section = "SUBJECTS"
             continue
             
-        if is_reading_classes:
-            class_name = teacher_id 
-            if class_name and class_name.lower() != "nan":
-                all_classes.append(class_name)
-        else:
-            if teacher_name and teacher_name.lower() != "nan":
+        if current_section == "TEACHERS":
+            if col_b and col_b.lower() != "nan":
                 teacher_rows.append(row)
+        elif current_section == "CLASSES":
+            if col_a and col_a.lower() != "nan":
+                all_classes.append(col_a)
+        elif current_section == "SUBJECTS":
+            if col_a and col_a.lower() != "nan":
+                # col_a is Subject Name, col_d is Periods per Week
+                try:
+                    periods = int(float(col_d)) if col_d and col_d.lower() != "nan" else 4
+                except:
+                    periods = 4
+                subjects_dict[col_a] = periods
 
     if not all_classes:
-        return {"created": [], "errors": ["No classes found in the file. Remember to put 'CLASSES:' below the teachers."]}
+        return {"created": [], "errors": ["No classes found. Ensure 'CLASSES:' is in the Teacher ID column."]}
 
-    # 3. Create classes
+    # 3. Create Classes in Timetable
     for class_name in all_classes:
         try:
             existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).limit(1).execute()
@@ -669,7 +684,11 @@ def process_master_teacher_upload(uploaded_file):
         except Exception:
             pass
 
-    # 4. Process Teachers
+    # 4. Create Subjects in Timetable
+    for subject, periods in subjects_dict.items():
+        _ensure_subject_exists(subject, periods)
+
+    # 5. Process Teachers and create accounts
     try:
         existing_users = supabase.table("users").select("username").execute().data or []
         taken_usernames = {r["username"] for r in existing_users}
@@ -682,7 +701,7 @@ def process_master_teacher_upload(uploaded_file):
         try:
             teacher_id = str(row.get("Teacher ID", "")).strip()
             full_name = str(row.get("Teacher Name", "")).strip()
-            subject = str(row.get("Subject", "")).strip()
+            subjects_raw = str(row.get("Subject", "")).strip() # e.g. "Maths, Physics"
             
             if not full_name or full_name.lower() == "nan":
                 continue
@@ -691,6 +710,7 @@ def process_master_teacher_upload(uploaded_file):
             password = _generate_password()
             hashed_pw = hash_password(password)
             
+            # Save to users table
             supabase.table("users").upsert({
                 "username": username,
                 "password": hashed_pw,
@@ -699,25 +719,30 @@ def process_master_teacher_upload(uploaded_file):
                 "teacher_type": "subject_teacher" 
             }, on_conflict="username").execute()
             
+            # Save to tt_teachers table
             existing_tt = supabase.table("tt_teachers").select("id").eq("full_name", full_name).execute()
             
             if existing_tt.data:
                 teacher_tt_id = existing_tt.data[0]["id"]
                 supabase.table("tt_teachers").update({
-                    "subjects_taught": subject,
+                    "subjects_taught": subjects_raw,
                     "max_periods_per_day": 6
                 }).eq("id", teacher_tt_id).execute()
             else:
                 tt_res = supabase.table("tt_teachers").insert({
                     "full_name": full_name,
-                    "subjects_taught": subject,
+                    "subjects_taught": subjects_raw,
                     "max_periods_per_day": 6
                 }).execute()
                 teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
             
-            if subject not in teachers_by_subject:
-                teachers_by_subject[subject] = []
-            teachers_by_subject[subject].append({"id": teacher_tt_id, "name": full_name})
+            # Split subjects by comma and add to dictionary
+            for subj in subjects_raw.split(","):
+                subj = subj.strip()
+                if subj:
+                    if subj not in teachers_by_subject:
+                        teachers_by_subject[subj] = []
+                    teachers_by_subject[subj].append({"id": teacher_tt_id, "name": full_name})
             
             created.append({
                 "Name": full_name,
@@ -729,22 +754,23 @@ def process_master_teacher_upload(uploaded_file):
         except Exception as e:
             errors.append(f"Teacher Row Error: {str(e)}")
             
-    # 5. Smart Distributor
+    # 6. CLEANUP FREE PLACEHOLDERS
     for class_name in all_classes:
         try:
             supabase.table("tt_class_teacher").delete().eq("class_name", class_name).eq("subject_name", "FREE").execute()
         except Exception:
             pass
 
-    total_subjects = len(teachers_by_subject.keys())
-    calculated_periods = max(1, 40 // total_subjects) if total_subjects > 0 else 4
-
+    # 7. THE SMART DISTRIBUTOR (One Teacher per Subject per Class)
     for class_index, class_name in enumerate(all_classes):
         for subject, teacher_list in teachers_by_subject.items():
             if not teacher_list:
                 continue
-                
-            _ensure_subject_exists(subject, calculated_periods)
+            
+            # Get the periods for this subject (default to 4 if not found)
+            periods_for_subject = subjects_dict.get(subject, 4)
+            
+            # Pick a teacher using Round-Robin
             teacher_assigned = teacher_list[class_index % len(teacher_list)]
             
             existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).eq("subject_name", subject).execute()
@@ -752,14 +778,14 @@ def process_master_teacher_upload(uploaded_file):
             if existing.data:
                 supabase.table("tt_class_teacher").update({
                     "teacher_id": teacher_assigned["id"],
-                    "periods_per_week": calculated_periods
+                    "periods_per_week": periods_for_subject
                 }).eq("id", existing.data[0]["id"]).execute()
             else:
                 supabase.table("tt_class_teacher").insert({
                     "class_name": class_name,
                     "subject_name": subject,
                     "teacher_id": teacher_assigned["id"],
-                    "periods_per_week": calculated_periods
+                    "periods_per_week": periods_for_subject
                 }).execute()
 
     return {"created": created, "errors": errors}
@@ -8958,23 +8984,24 @@ For **every term**, the app expects 3 types of columns:
                 st.markdown("### 👨‍🏫 Teacher & Class Template")
                                 st.write("Creates teacher accounts and assigns their subjects. The system will automatically distribute classes based on the student list.")
                 
-                # 1. The Download Template (SINGLE TAB)
+                               # 1. The Download Template (SINGLE TAB - 3 SECTIONS)
                 teacher_data = {
-                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West"],
-                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", ""],
-                    "Subject": ["Maths", "English", "", "", "", ""]
+                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "", "SUBJECTS:", "Maths", "English"],
+                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", "", "", "", ""],
+                    "Subject": ["Maths, Physics", "English", "", "", "", "", "", "", "", ""],
+                    "Periods/Week": ["", "", "", "", "", "", "", "", "5", "4"]
                 }
                 
                 df_template = pd.DataFrame(teacher_data)
                 
                 buffer_t = io.BytesIO()
                 with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
-                    df_template.to_excel(writer, index=False, sheet_name='Teachers')
+                    df_template.to_excel(writer, index=False, sheet_name='Master Setup')
                 
                 st.download_button(
-                    label="📥 Download Teacher & Class Template",
+                    label="📥 Download Master Setup Template",
                     data=buffer_t.getvalue(),
-                    file_name="Master_Teacher_Class_Template.xlsx",
+                    file_name="Master_School_Setup.xlsx",
                     mime="application/vnd.ms-excel",
                     use_container_width=True
                 )
