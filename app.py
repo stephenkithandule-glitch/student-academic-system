@@ -1891,20 +1891,22 @@ def tt_generate_timetable(max_seconds=300):
             for pi in range(len(period_nos)):
                 x[(c, s, di, pi)] = model.NewBoolVar(f"x_{c}_{s}_{di}_{pi}")
 
-    # Constraint 1: each class has exactly one subject per (day, period)
+        # Constraint 1: each class has exactly one subject per (day, period)
     for c in all_classes:
         for di in range(len(days)):
             for pi in range(len(period_nos)):
-                                model.Add(sum(x[(c, s, di, pi)] for s in subject_by_name.keys() if (c, s, di, pi) in x) <= 1)
-    # Constraint 1b: each class's subjects must total its own weekly target
-    # (the sum of its own subjects' periods_per_week)
+                model.Add(sum(x[(c, s, di, pi)] for s in subject_by_name.keys() if (c, s, di, pi) in x) <= 1)
+
+    # Constraint 1b: Dynamic Capacity
     class_target = {}
     for d in demand:
         c = d["class"]
         class_target[c] = class_target.get(c, 0) + int(d["ppw"])
 
     max_slots = len(days) * len(period_nos)
+    
     for c in all_classes:
+        # If the class needs more periods than physically possible, block it.
         if class_target.get(c, 0) > max_slots:
             return {
                 "success": False,
@@ -1916,12 +1918,19 @@ def tt_generate_timetable(max_seconds=300):
                 ),
                 "stats": {},
             }
+        
+        # If the class needs fewer periods, let the remaining slots be empty (Free Study)
+        # We don't force them to equal max_slots, we just add a constraint that 
+        # the sum of assigned periods is EQUAL to what the principal asked for.
         class_vars = [x[(c, s, di, pi)]
                       for s in subject_by_name.keys()
                       for di in range(len(days))
                       for pi in range(len(period_nos))
                       if (c, s, di, pi) in x]
-        model.Add(sum(class_vars) == class_target.get(c, 0))
+        
+        # Only enforce the exact target if the class has a target
+        if class_target.get(c, 0) > 0:
+            model.Add(sum(class_vars) == class_target.get(c, 0))
     # Constraint 2: subject meets its weekly period count per class
     for d in demand:
         c = d["class"]
