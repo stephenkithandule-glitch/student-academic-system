@@ -491,9 +491,9 @@ def _ensure_subject_exists(subject_name, periods_per_week=3):
 def _assign_teacher_to_class(teacher_full_name, subject_name, class_name, periods_per_week=3):
     """Create/update a tt_class_teacher row linking teacher + subject + class."""
     try:
-        t = supabase.table("").select("id").eq("full_name", teacher_full_name).execute()
+        t = supabase.table("tt_teachers").select("id").eq("full_name", teacher_full_name).execute()
         if not t.data:
-            return f"Teacher {teacher_full_name} not found in "
+            return f"Teacher {teacher_full_name} not found in tt_teachers"
         teacher_id = t.data[0]["id"]
 
         _ensure_subject_exists(subject_name, periods_per_week)
@@ -572,13 +572,8 @@ def _bulk_import_subjects(df):
                 created.append({"subject": subject_name, "action": "created"})
         except Exception as e:
             errors.append({"row": idx + 2, "subject": str(row.get("subject", "")), "error": str(e)})
-                # TEMPORARY DEBUG
-    if errors:
-        st.error(f"DEBUG - SYSTEM ERRORS: {errors}")
-        
-    return {"created": created, "errors": errors}
 
-    
+    return {"created": created, "errors": errors}
 
 
 def _bulk_import_periods(df):
@@ -622,8 +617,7 @@ def _credentials_csv(created_rows):
         # Escape commas in names by wrapping in quotes
         name = str(r["name"]).replace('"', '""')
         lines.append(f'"{name}",{r["username"]},{r["password"]},{r["role"]}')
-    return "\n".join(lines).encode("utf-8")
-    # ============================================================
+    return "\n".join(lines).encode("utf-8")# ============================================================
 # MASTER UPLOAD ENGINES
 # ============================================================
 
@@ -631,37 +625,117 @@ def process_master_teacher_upload(uploaded_file):
     created = []
     errors = []
     
-    # 1. Read the single sheet
+    # 1. Read the SINGLE sheet
     try:
         df = pd.read_excel(uploaded_file)
     except Exception as e:
         return {"created": [], "errors": [f"Could not read the Excel file. Error: {e}"]}
 
-    # 2. Separate Teachers and Classes
-    all_classes = []
-    is_reading_classes = False
+    # 2. Separate into Sections
     teacher_rows = []
+    all_classes = []
+    subjects_dict = {}
+    
+    current_section = "TEACHERS"
 
     for idx, row in df.iterrows():
-        teacher_id = str(row.get("Teacher ID", "")).strip()
-        teacher_name = str(row.get("Teacher Name", "")).strip()
+        col_a = str(row.get("Teacher ID", "")).strip()
+        col_b = str(row.get("Teacher Name", "")).strip()
+        col_c = str(row.get("Subject", "")).strip()
+        col_d = str(row.get("Periods/Week", "")).strip()
         
-        # Check if we have hit the CLASSES section
-        if teacher_id.upper() == "CLASSES:":
-            is_reading_classes = True
+        # Check section markers
+        if col_a.upper() == "CLASSES:":
+            current_section = "CLASSES"
+            continue
+        if col_a.upper() == "SUBJECTS:":
+            current_section = "SUBJECTS"
+            continue
+        if col_a.upper() == "ROOMS:":
+            current_section = "ROOMS"
             continue
             
-        if is_reading_classes:
-            # We are now in the class section. Read from Column 1 (Teacher ID)
-            class_name = teacher_id 
-            if class_name and class_name.lower() != "nan":
-                all_classes.append(class_name)
-        else:
-            # We are in the teacher section
-            if teacher_name and teacher_name.lower() != "nan":
+        if current_section == "TEACHERS":
+            if col_b and col_b.lower() != "nan":
                 teacher_rows.append(row)
+                
+        elif current_section == "CLASSES":
+            if col_a and col_a.lower() != "nan":
+                all_classes.append(col_a)
+                
+        elif current_section == "SUBJECTS":
+            if col_a and col_a.lower() != "nan":
+                try:
+                    periods = int(float(col_d)) if col_d and col_d.lower() != "nan" else 4
+                except:
+                    periods = 4
+                subjects_dict[col_a] = periods
+                
+        elif current_section == "ROOMS":
+            if col_a and col_a.lower() != "nan":
+                room_name = col_a
+                try:
+                    capacity = int(float(col_b)) if col_b and col_b.lower() != "nan" else 1
+                except:
+                    capacity = 1
+                mapped_subjects = col_c if col_c and col_c.lower() != "nan" else ""
+                
+                # Save to database
+                try:
+                    existing_room = supabase.table("tt_rooms").select("id").eq("room_name", room_name).execute()
+                    if existing_room.data:
+                        supabase.table("tt_rooms").update({
+                            "capacity": capacity,
+                            "mapped_subjects": mapped_subjects
+                        }).eq("id", existing_room.data[0]["id"]).execute()
+                    else:
+                        supabase.table("tt_rooms").insert({
+                            "room_name": room_name,
+                            "capacity": capacity,
+                            "mapped_subjects": mapped_subjects
+                        }).execute()
+                except Exception as e:
+                    errors.append(f"Room Error: {str(e)}")
+            if col_a and col_a.lower() != "nan":
+                # col_a is Subject Name, col_d is Periods per Week
+                try:
+                    periods = int(float(col_d)) if col_d and col_d.lower() != "nan" else 4
+                except:
+                    periods = 4
+                subjects_dict[col_a] = periods
 
-    # 3. Create the classes in the system
+    if not all_classes:
+        return {"created": [], "errors": ["No classes found. Ensure 'CLASSES:' is in the Teacher ID column."]}
+    def process_master_teacher_upload(uploaded_file):
+        created = []
+        errors = []
+    
+    # 1. Read the SINGLE sheet
+    try:
+        df = pd.read_excel(uploaded_file)
+    except Exception as e:
+        return {"created": [], "errors": [f"Could not read the Excel file. Error: {e}"]}
+
+        # ============================================================
+    # THE CLEAN SLATE PROTOCOL (Auto-Delete Old Data)
+    # ============================================================
+    try:
+        # Delete old class-teacher assignments
+        supabase.table("tt_class_teacher").delete().neq("class_name", "IMPOSSIBLE_CLASS_NAME").execute()
+        
+        # Delete old subjects
+        supabase.table("tt_subjects").delete().neq("subject_name", "IMPOSSIBLE_SUBJECT_NAME").execute()
+        
+        # Delete old rooms
+        supabase.table("tt_rooms").delete().neq("room_name", "IMPOSSIBLE_ROOM_NAME").execute()
+        
+        # Delete old generated timetable grids
+        supabase.table("tt_generated").delete().neq("class_name", "IMPOSSIBLE_CLASS_NAME").execute()
+    except Exception as e:
+        errors.append(f"Cleanup Error: {str(e)}")
+    # ============================================================
+
+    # 3. Create Classes in Timetable
     for class_name in all_classes:
         try:
             existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).limit(1).execute()
@@ -675,10 +749,11 @@ def process_master_teacher_upload(uploaded_file):
         except Exception:
             pass
 
-    if not all_classes:
-        return {"created": [], "errors": ["No classes found in the file. Remember to put 'CLASSES:' below the teachers."]}
+    # 4. Create Subjects in Timetable
+    for subject, periods in subjects_dict.items():
+        _ensure_subject_exists(subject, periods)
 
-    # 4. Process the Teachers and Auto-Distribute
+    # 5. Process Teachers and create accounts
     try:
         existing_users = supabase.table("users").select("username").execute().data or []
         taken_usernames = {r["username"] for r in existing_users}
@@ -691,7 +766,7 @@ def process_master_teacher_upload(uploaded_file):
         try:
             teacher_id = str(row.get("Teacher ID", "")).strip()
             full_name = str(row.get("Teacher Name", "")).strip()
-            subject = str(row.get("Subject", "")).strip()
+            subjects_raw = str(row.get("Subject", "")).strip() # e.g. "Maths, Physics"
             
             if not full_name or full_name.lower() == "nan":
                 continue
@@ -700,7 +775,7 @@ def process_master_teacher_upload(uploaded_file):
             password = _generate_password()
             hashed_pw = hash_password(password)
             
-                        # UPSERT: Update if exists, Insert if new
+            # Save to users table
             supabase.table("users").upsert({
                 "username": username,
                 "password": hashed_pw,
@@ -709,24 +784,30 @@ def process_master_teacher_upload(uploaded_file):
                 "teacher_type": "subject_teacher" 
             }, on_conflict="username").execute()
             
-                                                            # 2. Create Timetable Teacher (ALWAYS INSERT / CHECK FIRST)
+            # Save to tt_teachers table
             existing_tt = supabase.table("tt_teachers").select("id").eq("full_name", full_name).execute()
             
             if existing_tt.data:
-                # If the teacher exists, just get their ID
                 teacher_tt_id = existing_tt.data[0]["id"]
+                supabase.table("tt_teachers").update({
+                    "subjects_taught": subjects_raw,
+                    "max_periods_per_day": 6
+                }).eq("id", teacher_tt_id).execute()
             else:
-                # If they don't exist, insert them
                 tt_res = supabase.table("tt_teachers").insert({
                     "full_name": full_name,
-                    "subjects_taught": subject,
+                    "subjects_taught": subjects_raw,
                     "max_periods_per_day": 6
                 }).execute()
                 teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
             
-            if subject not in teachers_by_subject:
-                teachers_by_subject[subject] = []
-            teachers_by_subject[subject].append({"id": teacher_tt_id, "name": full_name})
+            # Split subjects by comma and add to dictionary
+            for subj in subjects_raw.split(","):
+                subj = subj.strip()
+                if subj:
+                    if subj not in teachers_by_subject:
+                        teachers_by_subject[subj] = []
+                    teachers_by_subject[subj].append({"id": teacher_tt_id, "name": full_name})
             
             created.append({
                 "Name": full_name,
@@ -737,51 +818,59 @@ def process_master_teacher_upload(uploaded_file):
             
         except Exception as e:
             errors.append(f"Teacher Row Error: {str(e)}")
-                # 4.5 CLEANUP: Remove the placeholder "FREE" subjects before distributing
+            
+    # 6. CLEANUP FREE PLACEHOLDERS
     for class_name in all_classes:
         try:
             supabase.table("tt_class_teacher").delete().eq("class_name", class_name).eq("subject_name", "FREE").execute()
         except Exception:
             pass
-            
-                # 5. THE SMART DISTRIBUTOR WITH DYNAMIC PERIODS (ONE TEACHER PER SUBJECT)
-    total_subjects = len(teachers_by_subject.keys())
-    
-    # Calculate periods per week dynamically. Cap at 40 total.
-    if total_subjects > 0:
-        calculated_periods = max(1, 40 // total_subjects)
-    else:
-        calculated_periods = 4
 
-    # For each class, we need to assign exactly ONE teacher per subject
-    for class_index, class_name in enumerate(all_classes):
+            # 7. THE SMART DISTRIBUTOR (One Teacher per Subject per Class)
+    # We will keep track of who is teaching what to which class.
+    class_subject_teacher_lock = {}
+
+    for class_name in all_classes:
         for subject, teacher_list in teachers_by_subject.items():
             if not teacher_list:
                 continue
-                
-            # Pick one teacher for this subject using the class index (Round-Robin)
-            teacher_assigned = teacher_list[class_index % len(teacher_list)]
             
-            # Check if this subject is already in the class schedule
+            periods_for_subject = subjects_dict.get(subject, 4)
+            
+            # Check if we already locked a teacher for this class and subject
+            lock_key = (class_name, subject)
+            if lock_key in class_subject_teacher_lock:
+                teacher_assigned = class_subject_teacher_lock[lock_key]
+            else:
+                # Find a teacher with capacity
+                teacher_assigned = None
+                for t in teacher_list:
+                    existing_assignments = supabase.table("tt_class_teacher").select("id").eq("teacher_id", t["id"]).execute().data or []
+                    if len(existing_assignments) < 6:
+                        teacher_assigned = t
+                        break
+                
+                if not teacher_assigned:
+                    continue # Skip if all teachers are full
+                
+                # LOCK IT IN
+                class_subject_teacher_lock[lock_key] = teacher_assigned
+
             existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).eq("subject_name", subject).execute()
             
             if existing.data:
-                # Update the existing row with the teacher
                 supabase.table("tt_class_teacher").update({
                     "teacher_id": teacher_assigned["id"],
-                    "periods_per_week": calculated_periods
+                    "periods_per_week": periods_for_subject
                 }).eq("id", existing.data[0]["id"]).execute()
             else:
-                # Create a new row
                 supabase.table("tt_class_teacher").insert({
                     "class_name": class_name,
                     "subject_name": subject,
                     "teacher_id": teacher_assigned["id"],
-                    "periods_per_week": calculated_periods
+                    "periods_per_week": periods_for_subject
                 }).execute()
-
     return {"created": created, "errors": errors}
-
 
 def process_master_student_upload(df):
     created = []
@@ -800,16 +889,13 @@ def process_master_student_upload(df):
             stream = str(row.get("Class/Stream", "")).strip()
             parent_name = str(row.get("Parent Name", "")).strip()
             parent_phone = str(row.get("Parent Phone", "")).strip()
-            parent_email = str(row.get("Parent Email", "")).strip()
             
             if not student_name or student_name.lower() == "nan":
                 continue
                 
-                        # 1. Create Student Account (Username = Admission No)
             student_username = adm_no if adm_no and adm_no.lower() != "nan" else _generate_username(student_name, taken_usernames)
             student_password = _generate_password()
             
-            # CHANGE: Use upsert instead of insert
             supabase.table("users").upsert({
                 "username": student_username,
                 "password": hash_password(student_password),
@@ -817,33 +903,36 @@ def process_master_student_upload(df):
                 "student_name": student_name
             }, on_conflict="username").execute()
             
-            # CHANGE: Use upsert instead of insert
             supabase.table("students").upsert({
                 "username": student_username,
                 "student_full_name": student_name,
                 "created_at": datetime.now().isoformat()
             }, on_conflict="username").execute()
             
-            # ... (Keep the parent creation code the same, but also change its insert to upsert) ...
+            created.append({
+                "Name": student_name,
+                "Username": student_username,
+                "Password": student_password,
+                "Role": "Student"
+            })
             
-            # 2. Create Parent Account
             if parent_name and parent_name.lower() != "nan":
                 parent_username = parent_phone if parent_phone and parent_phone.lower() != "nan" else _generate_username(parent_name, taken_usernames)
                 parent_password = _generate_password()
                 
-                supabase.table("users").insert({
+                supabase.table("users").upsert({
                     "username": parent_username,
                     "password": hash_password(parent_password),
                     "role": "parent",
                     "student_name": student_name
-                }).execute()
+                }, on_conflict="username").execute()
                 
-                supabase.table("parents").insert({
+                supabase.table("parents").upsert({
                     "username": parent_username,
                     "parent_name": parent_name,
                     "child_names": student_name,
                     "created_at": datetime.now().isoformat()
-                }).execute()
+                }, on_conflict="username").execute()
                 
                 created.append({
                     "Name": parent_name,
@@ -858,7 +947,6 @@ def process_master_student_upload(df):
     return {"created": created, "errors": errors}
 
 def generate_credentials_excel(created_list):
-    """Generates an in-memory Excel file for the download button."""
     if not created_list:
         return b""
     df = pd.DataFrame(created_list)
@@ -1764,7 +1852,7 @@ def tt_get_subjects():
 def tt_get_teachers():
     """Return all teachers."""
     try:
-        result = supabase.table("").select("*").order("full_name").execute()
+        result = supabase.table("tt_teachers").select("*").order("full_name").execute()
         return result.data or []
     except Exception:
         return []
@@ -1772,24 +1860,24 @@ def tt_get_teachers():
 
 def tt_create_or_update_teacher(full_name, subjects_taught, max_periods_per_day=6):
     """Create a teacher, or update if the name already exists."""
-    existing = supabase.table("").select("id").eq("full_name", full_name.strip()).execute()
+    existing = supabase.table("tt_teachers").select("id").eq("full_name", full_name.strip()).execute()
     payload = {
         "full_name": full_name.strip(),
         "subjects_taught": subjects_taught.strip(),
         "max_periods_per_day": int(max_periods_per_day),
     }
     if existing.data:
-        supabase.table("").update(payload).eq("id", existing.data[0]["id"]).execute()
+        supabase.table("tt_teachers").update(payload).eq("id", existing.data[0]["id"]).execute()
         return existing.data[0]["id"]
     else:
-        result = supabase.table("").insert(payload).execute()
+        result = supabase.table("tt_teachers").insert(payload).execute()
         return result.data[0]["id"] if result.data else None
 
 
 def tt_delete_teacher(teacher_id):
     """Delete a teacher. Their class assignments revert to NULL."""
     try:
-        supabase.table("").delete().eq("id", teacher_id).execute()
+        supabase.table("tt_teachers").delete().eq("id", teacher_id).execute()
     except Exception:
         pass
 
@@ -1848,7 +1936,7 @@ def tt_generate_timetable(max_seconds=300):
     from ortools.sat.python import cp_model
 
     # ---- Read inputs ----
-    teachers = supabase.table("").select("*").execute().data or []
+    teachers = supabase.table("tt_teachers").select("*").execute().data or []
     subjects = supabase.table("tt_subjects").select("*").execute().data or []
     assignments = supabase.table("tt_class_teacher").select("*").execute().data or []
     periods, breaks = tt_get_periods()
@@ -1885,20 +1973,22 @@ def tt_generate_timetable(max_seconds=300):
             for pi in range(len(period_nos)):
                 x[(c, s, di, pi)] = model.NewBoolVar(f"x_{c}_{s}_{di}_{pi}")
 
-    # Constraint 1: each class has exactly one subject per (day, period)
+        # Constraint 1: each class has exactly one subject per (day, period)
     for c in all_classes:
         for di in range(len(days)):
             for pi in range(len(period_nos)):
-                                model.Add(sum(x[(c, s, di, pi)] for s in subject_by_name.keys() if (c, s, di, pi) in x) <= 1)
-    # Constraint 1b: each class's subjects must total its own weekly target
-    # (the sum of its own subjects' periods_per_week)
+                model.Add(sum(x[(c, s, di, pi)] for s in subject_by_name.keys() if (c, s, di, pi) in x) <= 1)
+
+    # Constraint 1b: Dynamic Capacity
     class_target = {}
     for d in demand:
         c = d["class"]
         class_target[c] = class_target.get(c, 0) + int(d["ppw"])
 
     max_slots = len(days) * len(period_nos)
+    
     for c in all_classes:
+        # If the class needs more periods than physically possible, block it.
         if class_target.get(c, 0) > max_slots:
             return {
                 "success": False,
@@ -1910,12 +2000,19 @@ def tt_generate_timetable(max_seconds=300):
                 ),
                 "stats": {},
             }
+        
+        # If the class needs fewer periods, let the remaining slots be empty (Free Study)
+        # We don't force them to equal max_slots, we just add a constraint that 
+        # the sum of assigned periods is EQUAL to what the principal asked for.
         class_vars = [x[(c, s, di, pi)]
                       for s in subject_by_name.keys()
                       for di in range(len(days))
                       for pi in range(len(period_nos))
                       if (c, s, di, pi) in x]
-        model.Add(sum(class_vars) == class_target.get(c, 0))
+        
+        # Only enforce the exact target if the class has a target
+        if class_target.get(c, 0) > 0:
+            model.Add(sum(class_vars) == class_target.get(c, 0))
     # Constraint 2: subject meets its weekly period count per class
     for d in demand:
         c = d["class"]
@@ -1999,11 +2096,9 @@ def tt_generate_timetable(max_seconds=300):
             for pi in range(len(period_nos)):
                 if solver.Value(x[(c, s, di, pi)]) == 1:
                     room = None
-                    if s == "Chemistry":
-                        room = "Chemistry Lab"
-                    elif s == "Biology":
-                        room = "Biology Lab"
-                    elif s == "Computer":
+                    if s in ["Chemistry", "Biology", "Physics"]:
+                        room = "Science Lab"
+                    elif s in ["Computer", "Computer Studies"]:
                         room = "Computer Lab"
                     rows_to_insert.append({
                         "class_name": c,
@@ -2312,7 +2407,7 @@ def tt_generate_pdf(rows, title, school_name, teacher_map):
 def tt_teacher_load_report():
     """Calculate each teacher's weekly load from assignments."""
     try:
-        teachers = supabase.table("").select("*").execute().data or []
+        teachers = supabase.table("tt_teachers").select("*").execute().data or []
         assignments = supabase.table("tt_class_teacher").select("*").execute().data or []
 
         teacher_by_id = {t["id"]: t for t in teachers}
@@ -2475,28 +2570,16 @@ def tt_advisor_analyse(teachers, classes, assignments, subjects):
                 "(except Free Study & Assembly)."
             )
 
-        # ---- 5. Aggregate capacity vs demand (FIXED LOGIC) ----
-    # Total demand is simply the number of classes × the max slots per week (usually 40)
-    try:
-        periods_rows = supabase.table("tt_periods").select("period_no").eq("is_break", False).execute().data or []
-        num_periods = len(periods_rows)
-    except Exception:
-        num_periods = 8
-    
-    max_slots_per_class = len(days) * num_periods
-    total_demand = len(classes) * max_slots_per_class
-    
-    # Capacity is how many periods all teachers combined can teach
+    # ---- 5. Aggregate capacity vs demand ----
+    total_demand = sum(teacher_loads.values())
     total_capacity = sum(
         int(t.get("max_periods_per_day") or 6) * len(days) for t in teachers
     )
-    
-    # We only block if there is a genuine capacity issue
     if teachers and total_capacity < total_demand:
         issues.append(
             f"Total teacher capacity is **{total_capacity} periods/week** "
             f"but total demand is **{total_demand}**. "
-            f"Add more teachers or reduce classes."
+            f"Add more teachers or reduce subjects."
         )
 
     notes.append(
@@ -4121,8 +4204,7 @@ elif st.session_state.user_role == "student":
 elif st.session_state.user_role == "parent":
     nav_items = ["Parent Portal", "Change Password", "❓ Help & Guides"]
 elif st.session_state.user_role == "teacher":
-    # Teachers should NOT see Streams or the Master Merit List
-    nav_items = ["Dashboard", "Students", "Academic Results", "Reports", "Learning Centre", "Online Tests & Quizzes", "Settings", "❓ Help & Guides"]
+    nav_items = ["Dashboard", "Students", "Academic Results", "Streams", "Master Merit List", "Reports", "Learning Centre", "Online Tests & Quizzes", "Settings", "❓ Help & Guides"]
 else:
     nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Settings", "❓ Help & Guides"]
 
@@ -4563,187 +4645,6 @@ if page == "My Dashboard":
 # ============================================================
 
 if page == "Dashboard":
-    
-    # ==========================================
-    # TEACHER DASHBOARD
-    # ==========================================
-    if st.session_state.user_role == "teacher":
-        # 1. Fetch the teacher's specific details from Supabase
-        try:
-            teacher_record = supabase.table("users").select("*").eq("username", st.session_state.username).execute().data[0]
-            # The 'or' statement ensures that if the DB returns None, we fallback to a string
-            t_type = teacher_record.get("teacher_type") or "subject_teacher"
-            t_class = teacher_record.get("assigned_class") or "Not Assigned"
-            t_subject = teacher_record.get("assigned_subject") or "Not Assigned"
-        except Exception:
-            t_type = "subject_teacher"
-            t_class = "Not Assigned"
-            t_subject = "Not Assigned"
-
-        # 2. CSS
-        st.markdown("""
-        <style>
-        .header-banner { background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white; display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-        .avatar-circle { background: #3B82F6; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; color: white; font-size: 18px; }
-        .kpi-card { padding: 20px; border-radius: 12px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px; }
-        .kpi-green { background: #10B981; } .kpi-red { background: #EF4444; } .kpi-blue { background: #3B82F6; } .kpi-purple { background: #8B5CF6; }
-        .kpi-value { font-size: 26px; font-weight: bold; margin-top: 5px; } .kpi-label { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; } .kpi-delta { font-size: 12px; margin-top: 5px; }
-        </style>
-        """, unsafe_allow_html=True)
-
-        # 3. Header Banner
-        st.markdown(f"""
-        <div class="header-banner">
-            <div>
-                <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
-                <div style="font-size:14px; opacity:0.8; margin-top:5px;">Teacher Portal</div>
-            </div>
-            <div style="display:flex; align-items:center; gap:15px;">
-                <div style="text-align:right;">
-                    <div style="font-weight:bold; font-size:14px;">Mr. {st.session_state.get('username', 'Teacher').capitalize()}</div>
-                    <div style="font-size:12px; opacity:0.8;">{t_type.replace('_', ' ').title()}</div>
-                </div>
-                <div class="avatar-circle">TK</div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        # 4. KPI Cards (Dynamic based on Role)
-        col1, col2, col3, col4 = st.columns(4)
-        
-        if t_type == "class_teacher":
-            with col1:
-                st.markdown(f"""
-                <div class="kpi-card kpi-green">
-                    <div class="kpi-label">My Class</div>
-                    <div class="kpi-value">{t_class}</div>
-                    <div class="kpi-delta">Full Access</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with col2:
-                st.markdown("""
-                <div class="kpi-card kpi-blue">
-                    <div class="kpi-label">Total Students</div>
-                    <div class="kpi-value">45</div>
-                    <div class="kpi-delta">In my class</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with col3:
-                st.markdown("""
-                <div class="kpi-card kpi-purple">
-                    <div class="kpi-label">Class Mean</div>
-                    <div class="kpi-value">68.5%</div>
-                    <div class="kpi-delta">All subjects</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with col4:
-                st.markdown("""
-                <div class="kpi-card kpi-red">
-                    <div class="kpi-label">Report Cards</div>
-                    <div class="kpi-value">Ready</div>
-                    <div class="kpi-delta">Print Reports</div>
-                </div>
-                """, unsafe_allow_html=True)
-                
-            st.info(f"💡 **Class Teacher Privilege:** You have access to the full academic record of every student in {t_class}.")
-            
-        else:
-            with col1:
-                st.markdown(f"""
-                <div class="kpi-card kpi-green">
-                    <div class="kpi-label">My Subject</div>
-                    <div class="kpi-value">{t_subject}</div>
-                    <div class="kpi-delta">{t_class}</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with col2:
-                st.markdown("""
-                <div class="kpi-card kpi-blue">
-                    <div class="kpi-label">My Students</div>
-                    <div class="kpi-value">85</div>
-                    <div class="kpi-delta">In my classes</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with col3:
-                st.markdown("""
-                <div class="kpi-card kpi-purple">
-                    <div class="kpi-label">Subject Mean</div>
-                    <div class="kpi-value">72.4%</div>
-                    <div class="kpi-delta">Subject average</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with col4:
-                st.markdown("""
-                <div class="kpi-card kpi-red">
-                    <div class="kpi-label">Pending Marks</div>
-                    <div class="kpi-value">1</div>
-                    <div class="kpi-delta">Needs attention</div>
-                </div>
-                """, unsafe_allow_html=True)
-                
-            st.warning(f"🔒 **Subject Teacher Restriction:** You can only view and enter marks for **{t_subject}**.")
-
-        st.markdown("<br>", unsafe_allow_html=True)
-
-        # 5. Alert Box
-        st.markdown("""
-        <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
-            <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ ACTION REQUIRED</div>
-            <div style="font-size: 14px;">🔴 You have 1 class pending submission (Form 2 West). Deadline: 2 days.</div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        # 6. Charts
-        import matplotlib.pyplot as plt
-        col_chart1, col_chart2 = st.columns(2)
-
-        with col_chart1:
-            st.markdown("#### 📈 My Subject Mean Trend")
-            fig1, ax1 = plt.subplots(figsize=(5, 3))
-            ax1.plot([1, 2, 3], [65, 68, 72.4], color="#14B8A6", linewidth=3, marker="o")
-            ax1.set_xticks([1, 2, 3])
-            ax1.set_xticklabels(["Term 1", "Term 2", "Term 3"])
-            ax1.set_ylim(50, 100)
-            ax1.grid(axis="y", alpha=0.3)
-            fig1.patch.set_alpha(0.0); ax1.patch.set_alpha(0.0)
-            ax1.spines['bottom'].set_color('gray'); ax1.spines['left'].set_color('gray')
-            ax1.tick_params(axis='x', colors='gray'); ax1.tick_params(axis='y', colors='gray')
-            st.pyplot(fig1)
-
-        with col_chart2:
-            st.markdown("#### 🏆 Top 5 Students (Form 2 West Maths)")
-            fig2, ax2 = plt.subplots(figsize=(5, 3))
-            students = ["John M.", "Mary N.", "Peter O.", "Grace W.", "Samuel M."]
-            scores = [92, 88, 85, 82, 78]
-            ax2.bar(students, scores, color="#F59E0B")
-            ax2.set_ylim(50, 100)
-            ax2.grid(axis="y", alpha=0.3)
-            fig2.patch.set_alpha(0.0); ax2.patch.set_alpha(0.0)
-            ax2.spines['bottom'].set_color('gray'); ax2.spines['left'].set_color('gray')
-            ax2.tick_params(axis='x', colors='gray'); ax2.tick_params(axis='y', colors='gray')
-            st.pyplot(fig2)
-
-        st.markdown("<br><br>", unsafe_allow_html=True)
-
-        # 7. Quick Actions
-        st.markdown("#### ⚡ Quick Actions")
-        qa1, qa2, qa3, qa4 = st.columns(4)
-        btn_style = """
-        <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
-            <div style="font-size: 24px;">{}</div>
-            <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
-        </div>
-        """
-        with qa1: st.markdown(btn_style.format("#3B82F6", "📝", "Enter Marks"), unsafe_allow_html=True)
-        with qa2: st.markdown(btn_style.format("#10B981", "📋", "View Class List"), unsafe_allow_html=True)
-        with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View Analytics"), unsafe_allow_html=True)
-        with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Post Assignment"), unsafe_allow_html=True)
-
-        st.stop()
-
-    # ==========================================
-    # PRINCIPAL / ADMIN DASHBOARD
-    # ==========================================
     # --- CALCULATE REAL STATS FROM LOADED DATA ---
     if st.session_state.data is not None:
         df = st.session_state.data["df"]
@@ -4762,6 +4663,7 @@ if page == "Dashboard":
         for col in st.session_state.data["avg_cols"]:
             term_trends.append(df[col].mean())
             
+        # Fees (Still hardcoded for now, until we build the fee module)
         fees_collected = "KSh 2,450,000" 
         outstanding = "KSh 350,000"
     else:
@@ -4771,10 +4673,7 @@ if page == "Dashboard":
         term_trends = []
         fees_collected = "KSh 0"
         outstanding = "KSh 0"
-
-    # (THE REST OF YOUR PRINCIPAL DASHBOARD CODE CONTINUES BELOW HERE)
-    # (CSS, Header, KPI Cards, Alerts, Charts, Quick Actions, Activity Feed)
-    # (Make sure it is indented by 4 spaces)
+    # ---------------------------------------------
 
     # 1. The CSS Styles
     st.markdown("""
@@ -4919,25 +4818,124 @@ if page == "Dashboard":
         
     st.markdown("<br><br>", unsafe_allow_html=True)
 
-    # 6. Quick Actions
-    st.markdown("#### ⚡ Quick Actions")
-    qa1, qa2, qa3, qa4, qa5, qa6 = st.columns(6)
     
+    # ... (Teacher Header, KPI Cards, Charts) ...
+
+        # 6. Quick Actions
+    st.markdown("#### ⚡ Quick Actions")
+    qa1, qa2, qa3, qa4 = st.columns(4)
+    
+    # --- ADD THIS BLOCK BACK IN ---
     btn_style = """
     <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
         <div style="font-size: 24px;">{}</div>
         <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
     </div>
     """
+    # ------------------------------
     
-    with qa1: st.markdown(btn_style.format("#3B82F6", "📄", "Print Reports"), unsafe_allow_html=True)
-    with qa2: st.markdown(btn_style.format("#10B981", "🏆", "Merit List"), unsafe_allow_html=True)
-    with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View P&L"), unsafe_allow_html=True)
-    with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Notify"), unsafe_allow_html=True)
-    with qa5: st.markdown(btn_style.format("#14B8A6", "✅", "Approve Marks"), unsafe_allow_html=True)
-    with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
+    with qa1: st.markdown(btn_style.format("#3B82F6", "📝", "Enter Marks"), unsafe_allow_html=True)
+    with qa2: st.markdown(btn_style.format("#10B981", "📋", "View Class List"), unsafe_allow_html=True)
+    with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View Analytics"), unsafe_allow_html=True)
+    with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Post Assignment"), unsafe_allow_html=True)
 
-    st.markdown("<br>", unsafe_allow_html=True)
+    # ============================================================
+    # LIVE TEACHER TIMETABLE (PASTE HERE)
+    # ============================================================
+    st.markdown("---")
+    st.subheader("📅 My Live Timetable")
+    
+    try:
+        teacher_name = st.session_state.get('student_name', '')
+        tt_teacher = supabase.table("tt_teachers").select("id").eq("full_name", teacher_name).execute().data
+        
+        if tt_teacher:
+            teacher_id = tt_teacher[0]["id"]
+            my_slots = supabase.table("tt_generated").select("*").eq("teacher_id", teacher_id).execute().data or []
+            
+            if my_slots:
+                import pandas as pd
+                periods = sorted(list(set([s["period_no"] for s in my_slots])))
+                days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+                
+                grid_data = []
+                for p in periods:
+                    row = {"Period": p}
+                    for d in days:
+                        slot = next((s for s in my_slots if s["period_no"] == p and s["day_of_week"] == d), None)
+                        if slot:
+                            row[d] = f"{slot['subject_name']} ({slot['class_name']})"
+                        else:
+                            row[d] = "—"
+                    grid_data.append(row)
+                
+                df_grid = pd.DataFrame(grid_data)
+                st.dataframe(df_grid, use_container_width=True, hide_index=True)
+                
+                # --- PDF DOWNLOAD BUTTON ---
+                import io
+                from reportlab.lib.pagesizes import A4
+                from reportlab.lib import colors
+                from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+                from reportlab.lib.units import mm
+                from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+                
+                def create_teacher_pdf(df, teacher_name, school_name):
+                    buf = io.BytesIO()
+                    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=15*mm, bottomMargin=15*mm)
+                    
+                    styles = getSampleStyleSheet()
+                    title_style = ParagraphStyle("Title", parent=styles["Title"], fontSize=16, alignment=1)
+                    meta_style = ParagraphStyle("Meta", parent=styles["Normal"], fontSize=10, alignment=1)
+                    
+                    story = []
+                    story.append(Paragraph(f"<b>{school_name}</b>", title_style))
+                    story.append(Paragraph("TEACHER TIMETABLE", meta_style))
+                    story.append(Paragraph(f"Teacher: {teacher_name}", meta_style))
+                    story.append(Spacer(1, 10))
+                    
+                    table_data = [["Period"] + ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]]
+                    for _, row in df.iterrows():
+                        table_data.append([
+                            str(row["Period"]),
+                            str(row["Monday"]),
+                            str(row["Tuesday"]),
+                            str(row["Wednesday"]),
+                            str(row["Thursday"]),
+                            str(row["Friday"])
+                        ])
+                    
+                    t = Table(table_data, colWidths=[20*mm, 32*mm, 32*mm, 32*mm, 32*mm, 32*mm])
+                    t.setStyle(TableStyle([
+                        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
+                        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('FONTSIZE', (0, 0), (-1, -1), 7),
+                        ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+                        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor("#f0f0f0")])
+                    ]))
+                    
+                    story.append(t)
+                    doc.build(story)
+                    buf.seek(0)
+                    return buf
+                
+                pdf_buffer = create_teacher_pdf(df_grid, teacher_name, st.session_state.get("school_name", "SCHOOL"))
+                
+                st.download_button(
+                    label="📥 Download My Timetable (PDF)",
+                    data=pdf_buffer.getvalue(),
+                    file_name=f"{teacher_name}_Timetable.pdf",
+                    mime="application/pdf",
+                    use_container_width=True
+                )
+            else:
+                st.info("No timetable generated yet.")
+        else:
+            st.warning("Your teacher profile is not linked.")
+    except Exception as e:
+        st.error(f"Could not load timetable: {e}")
 
     # 7. Recent Activity Feed
     st.markdown("#### 🕐 Recent Activity")
@@ -5305,53 +5303,133 @@ elif page == "Student Records":
 # ACADEMIC RESULTS
 # ============================================================
 
-elif page == "Students":
-    # ... (YOUR ORIGINAL STUDENTS CODE HERE) ...
-    pass # (remove this pass and put your actual code)
-
-
 elif page == "Academic Results":
-    if st.session_state.data is None:
-        st.warning("Please upload and load data first.")
-        st.stop()
-        
-    # --- TEACHER DATA FILTERING ---
-    if st.session_state.user_role == "teacher":
-        pass
-    
     st.subheader("📝 Academic Results Entry & Editing")
-    # (Your existing Academic Results code goes here)
+    st.caption("Enter or correct subject marks. Changes are saved to the cloud.")
 
+    raw_df = st.session_state.get("raw_data")
+    if raw_df is None or raw_df.empty:
+        st.warning("No student data is loaded. Upload your Excel file first.")
+        st.stop()
+
+    working = raw_df.copy()
+    _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
+    if not raw_terms:
+        st.error("No term columns were detected.")
+        st.stop()
+
+    term_choice = st.selectbox(
+        "📅 Select term to edit",
+        raw_terms,
+        index=raw_terms.index(data["analysis_term"]) if data["analysis_term"] in raw_terms else len(raw_terms) - 1,
+        format_func=lambda x: x.upper(),
+    )
+
+    avg_col = raw_avg_cols[raw_terms.index(term_choice)]
+    term_subjects = [
+        c for c in working.columns
+        if term_choice in str(c).lower()
+        and c != avg_col
+        and "avg" not in str(c).lower()
+        and "total" not in str(c).lower()
+        and c not in [raw_name_col, raw_stream_col]
+    ]
+    term_subjects = [
+        c for c in term_subjects
+        if pd.to_numeric(working[c], errors="coerce").notna().any()
+    ]
+
+    if not term_subjects:
+        st.warning(f"No subject columns were detected for {term_choice.upper()}.")
+        st.stop()
+
+    result_names = working[raw_name_col].astype(str).tolist()
+    selected_result_student = st.selectbox("👤 Select student", result_names, key="results_student_select")
+    idx = working.index[working[raw_name_col].astype(str) == selected_result_student].tolist()[0]
+    current = working.loc[idx]
+    st.metric("Stream", str(current[raw_stream_col]))
+    st.markdown(f"### {selected_result_student} — {term_choice.upper()}")
+
+    score_inputs = {}
+    grid = st.columns(3)
+    for i, col in enumerate(term_subjects):
+        value = pd.to_numeric(current[col], errors="coerce")
+        value = 0.0 if pd.isna(value) else float(value)
+        value = max(0.0, min(100.0, value))
+        score_inputs[col] = grid[i % 3].number_input(
+            clean_label(col), min_value=0.0, max_value=100.0, value=value, step=1.0,
+            key=f"result_score_{idx}_{term_choice}_{col}",
+        )
+
+    proposed_total, maximum_marks, proposed_average = result_summary(score_inputs.values())
+    a, b, c, d = st.columns(4)
+    a.metric("Total Marks", f"{proposed_total:.1f} / {maximum_marks}")
+    b.metric("Percentage / Average", f"{proposed_average:.1f}%")
+    c.metric("Overall Grade", grade(proposed_average))
+    old_avg = pd.to_numeric(current[avg_col], errors="coerce")
+    old_avg = 0.0 if pd.isna(old_avg) else float(old_avg)
+    d.metric("Previous Average", f"{old_avg:.1f}%")
+
+    if st.button("💾 Save Academic Results", type="primary", use_container_width=True, key="save_academic_results"):
+        for col, value in score_inputs.items():
+            working.loc[idx, col] = value
+        working.loc[idx, avg_col] = proposed_average
+        st.session_state.raw_data = working
+        st.session_state.data = prepare_data(working, data["analysis_term"])
+        save_results_store(working)
+        st.success(f"Saved {term_choice.upper()} results. Average: {proposed_average:.1f}%. Saved to cloud.")
+        st.rerun()
+
+    st.markdown("### 📊 Current subject results")
+    current_rows = []
+    for col in term_subjects:
+        raw_score = pd.to_numeric(working.loc[idx, col], errors="coerce")
+        score = 0.0 if pd.isna(raw_score) else float(raw_score)
+        current_rows.append({"Subject": clean_label(col), "Mark": score})
+    st.dataframe(pd.DataFrame(current_rows), use_container_width=True, hide_index=True)
+    current_total = sum(row["Mark"] for row in current_rows)
+    current_max = len(current_rows) * 100
+    current_pct = (current_total / current_max * 100) if current_max else 0.0
+    st.markdown(f"**Total Marks:** {current_total:.1f} / {current_max} &nbsp;&nbsp; **Average:** {current_pct:.1f}% &nbsp;&nbsp; **Grade:** {grade(current_pct)}")
+
+
+# ============================================================
+# STREAMS
+# ============================================================
 
 elif page == "Streams":
-    # SECURITY CHECK
-    if st.session_state.user_role not in ["admin", "exams", "principal"]:
-        st.error("🔒 Access Denied: Only the Principal or Exams Officer can view all Streams.")
-        st.stop()
-        
-    st.subheader("🏫 Streams")
-    # (Your existing Streams code goes here)
+    st.subheader("Stream Management")
+    streams = sorted(df[stream_col].unique())
+    selected_stream = st.selectbox("Select stream", streams)
+    sdf = df[df[stream_col] == selected_stream].copy()
 
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Students", len(sdf))
+    c2.metric("Stream Mean", f"{sdf[target].mean():.1f}%")
+    c3.metric("Highest", f"{sdf[target].max():.1f}%")
+    c4.metric("Pass Rate", f"{(sdf[target] >= 50).mean()*100:.1f}%")
 
-elif page == "Master Merit List":
-    # SECURITY CHECK
-    if st.session_state.user_role not in ["admin", "exams", "principal"]:
-        st.error("🔒 Access Denied: Only the Principal or Exams Officer can view the Master Merit List.")
-        st.stop()
-        
-    st.subheader("🏆 Master Merit List")
-    # (Your existing Master Merit List code goes here)
+    st.subheader(f"{selected_stream} Merit List")
+    view = sdf.sort_values("stream_rank")[
+        [name_col, "stream_rank", "overall_rank", target, "term_change"] + data["subject_cols"]
+    ].copy()
+    view.columns = (
+        ["Student", "Stream Rank", "School Rank", "Final Average", "Change"]
+        + [clean_label(s) for s in data["subject_cols"]]
+    )
+    st.dataframe(view.round(1), use_container_width=True, hide_index=True)
+
+    st.subheader("Subject means")
+    means = sdf[data["subject_cols"]].mean()
+    means.index = [clean_label(x) for x in means.index]
+    st.bar_chart(means)
 
 
 # ============================================================
 # MASTER MERIT LIST
+# ============================================================
 
 elif page == "Master Merit List":
-    # SECURITY CHECK: Only Admin and Exams Officer can see this
-    if st.session_state.user_role not in ["admin", "exams", "principal"]:
-        st.error("🔒 Access Denied: Only the Principal or Exams Officer can view the Master Merit List.")
-        st.stop()
-    # ... the rest of the Master Merit List code ...
     st.subheader("🏆 Master School Merit List")
     st.caption(
         f"{st.session_state.school_name} • {data['analysis_term'].upper()} • "
@@ -7887,7 +7965,7 @@ elif page == "Settings":
     tab_profile, tab_password, tab_teachers, tab_clerks, tab_parents, tab_students, tab_format, tab_exams, tab_admins, tab_tt_setup, tab_ito, tab_backup, tab_bulk, tab_health = st.tabs([
         "🏫 School Profile",
         "🔒 Change Password",
-        "👨‍🏫 Teacher Accounts", 
+        "👨‍🏫 Teacher Accounts",
         "💼 Clerk Accounts",
         "👨‍👩‍👧 Parent Accounts",
         "🎓 Student Accounts",
@@ -7897,7 +7975,7 @@ elif page == "Settings":
         "⚙️ Timetable Setup",
         "🖥️ IT Officer Accounts",
         "💾 Backup & Data",
-        "📦 Master Bulk Imports", # <-- RENAMED
+        "📥 Bulk Import",
         "🖥️ System Health"
     ])
 
@@ -9078,51 +9156,52 @@ For **every term**, the app expects 3 types of columns:
             st.write(f"**Academic Year:** {st.session_state.get('academic_year', '')}")
             st.write(f"**Current Term:** {st.session_state.get('current_term', '')}")
                 # ============================================================
-       # ============================================================
-    # TAB 14: MASTER BULK IMPORTS
+        # TAB 14: Bulk Import
     # ============================================================
     with tab_bulk:
         if st.session_state.user_role not in ["admin", "exams"]:
             st.info("🔒 Only administrators and examination officers can bulk-import accounts.")
         else:
             st.subheader("📦 Master Bulk Imports")
-            st.info("Download the templates, fill them out, and upload them here. This single file will create accounts, assign roles, and generate passwords.")
+            # ... rest of the code ...
+            st.info("Download the template, fill it out, and upload it here. This single file will create accounts, assign roles, and generate passwords.")
             
             col1, col2 = st.columns(2)
 
-                        # --- TEMPLATE 1: TEACHERS & CLASSES (SINGLE SHEET) ---
+            # --- TEMPLATE 1: TEACHERS, CLASSES & SUBJECTS ---
             with col1:
-                st.markdown("### 👨‍🏫 Teacher & Class Template")
-                st.write("Creates teacher accounts and assigns their subjects. The system will automatically distribute classes based on the student list.")
+                st.markdown("### 👨‍🏫 Master Setup Template")
+                st.write("Creates teacher accounts, registers classes, and defines subjects with their weekly periods.")
                 
-                # 1. The Download Template (SINGLE TAB)
+                # 1. The Download Template (SINGLE TAB - 3 SECTIONS)
                 teacher_data = {
-                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "Form 2 East"],
-                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", ""],
-                    "Subject": ["Maths", "English", "", "", "", "", ""]
+                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "", "SUBJECTS:", "Maths", "Biology", "", "ROOMS:", "Science Lab", "Computer Lab"],
+                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", "", "", "", "", "", "", "", ""],
+                    "Subject": ["Maths, Physics", "English", "", "", "", "", "", "", "", "", "", "", "Biology, Chemistry", "Computer Studies"],
+                    "Periods/Week": ["", "", "", "", "", "", "", "", "5", "4", "", "", "2", "1"]
                 }
                 
                 df_template = pd.DataFrame(teacher_data)
                 
                 buffer_t = io.BytesIO()
                 with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
-                    df_template.to_excel(writer, index=False, sheet_name='Teachers')
+                    df_template.to_excel(writer, index=False, sheet_name='Master Setup')
                 
                 st.download_button(
-                    label="📥 Download Teacher & Class Template",
+                    label="📥 Download Master Setup Template",
                     data=buffer_t.getvalue(),
-                    file_name="Master_Teacher_Class_Template.xlsx",
+                    file_name="Master_School_Setup.xlsx",
                     mime="application/vnd.ms-excel",
                     use_container_width=True
                 )
                 
                 # 2. The Upload Area
-                st.markdown("**Upload Filled Teacher File:**")
-                uploaded_teachers = st.file_uploader("Choose Teacher Excel", type=["xlsx"], key="teacher_upload")
+                st.markdown("**Upload Filled Master Setup File:**")
+                uploaded_teachers = st.file_uploader("Choose Excel File", type=["xlsx"], key="teacher_upload")
                 if uploaded_teachers:
                     st.success("File loaded. Click below to process.")
-                    if st.button("Process Teacher Upload", type="primary"):
-                        with st.spinner("Creating classes, accounts, and auto-distributing..."):
+                    if st.button("Process Master Upload", type="primary"):
+                        with st.spinner("Creating classes, accounts, subjects, and auto-distributing..."):
                             result = process_master_teacher_upload(uploaded_teachers)
                             
                             if result["created"]:
@@ -9139,56 +9218,10 @@ For **every term**, the app expects 3 types of columns:
                                 for err in result["errors"]:
                                     st.write(err)
 
-            # --- TEMPLATE 2: STUDENTS & PARENTS ---
+            # --- TEMPLATE 2: STUDENTS & PARENTS (Leave as is) ---
             with col2:
                 st.markdown("### 👨‍🎓 Student & Parent Template")
-                st.write("Creates student and parent accounts, links them, and feeds the Clerk/Matron.")
-                
-                # 1. The Download Template
-                student_data = {
-                    "Admission No": ["1023", "1024"],
-                    "Student Name": ["John Mwangi", "Mary Njeri"],
-                    "Class/Stream": ["Form 1 East", "Form 2 West"],
-                    "Parent Name": ["David Mwangi", "Jane Njeri"],
-                    "Parent Phone": ["0712345678", "0723456789"],
-                    "Parent Email": ["david@email.com", "jane@email.com"]
-                }
-                df_students = pd.DataFrame(student_data)
-                buffer_s = io.BytesIO()
-                with pd.ExcelWriter(buffer_s, engine='xlsxwriter') as writer:
-                    df_students.to_excel(writer, index=False, sheet_name='Students')
-                
-                st.download_button(
-                    label="📥 Download Student Template",
-                    data=buffer_s.getvalue(),
-                    file_name="Master_Student_Template.xlsx",
-                    mime="application/vnd.ms-excel",
-                    use_container_width=True
-                )
-                
-                                # 2. The Upload Area
-                st.markdown("**Upload Filled Student File:**")
-                uploaded_students = st.file_uploader("Choose Student Excel", type=["xlsx"], key="student_upload")
-                if uploaded_students:
-                    st.success("File loaded. Click below to process.")
-                    if st.button("Process Student Upload", type="primary"):
-                        with st.spinner("Creating Student and Parent accounts..."):
-                            df_s = pd.read_excel(uploaded_students)
-                            result = process_master_student_upload(df_s)
-                            
-                            if result["created"]:
-                                st.success(f"✅ Successfully created {len(result['created'])} accounts!")
-                                excel_data = generate_credentials_excel(result["created"])
-                                st.download_button(
-                                    label="📥 Download Passwords (Excel)",
-                                    data=excel_data,
-                                    file_name="Student_Parent_Passwords.xlsx",
-                                    mime="application/vnd.ms-excel"
-                                )
-                            if result["errors"]:
-                                st.error("Some rows failed to upload:")
-                                for err in result["errors"]:
-                                    st.write(err)
+                # ... (Your existing student template code goes here) ...
             
             st.divider()
             st.success("✅ All data is stored in Supabase — it persists across app restarts.")
