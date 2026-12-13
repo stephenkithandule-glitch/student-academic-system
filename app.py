@@ -706,6 +706,38 @@ def process_master_teacher_upload(uploaded_file):
 
     if not all_classes:
         return {"created": [], "errors": ["No classes found. Ensure 'CLASSES:' is in the Teacher ID column."]}
+        def process_master_teacher_upload(uploaded_file):
+    created = []
+    errors = []
+    
+    # 1. Read the SINGLE sheet
+    try:
+        df = pd.read_excel(uploaded_file)
+    except Exception as e:
+        return {"created": [], "errors": [f"Could not read the Excel file. Error: {e}"]}
+
+    # ============================================================
+    # THE CLEAN SLATE PROTOCOL (Auto-Delete Old Data)
+    # ============================================================
+    try:
+        # Delete old class-teacher assignments
+        supabase.table("tt_class_teacher").delete().neq("id", "00000000-0000-0000-0000-000000000000").execute()
+        
+        # Delete old subjects
+        supabase.table("tt_subjects").delete().neq("id", "00000000-0000-0000-0000-000000000000").execute()
+        
+        # Delete old rooms
+        supabase.table("tt_rooms").delete().neq("id", "00000000-0000-0000-0000-000000000000").execute()
+        
+        # Delete old generated timetable grids
+        supabase.table("tt_generated").delete().neq("id", "00000000-0000-0000-0000-000000000000").execute()
+    except Exception as e:
+        errors.append(f"Cleanup Error: {str(e)}")
+    # ============================================================
+    
+    # 2. Separate into Sections
+    teacher_rows = []
+    # ... (the rest of your code continues here) ...
 
     # 3. Create Classes in Timetable
     for class_name in all_classes:
