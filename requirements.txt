@@ -9,3 +9,4 @@ supabase
 ortools
 requests
 bcrypt
+xlsxwriter
