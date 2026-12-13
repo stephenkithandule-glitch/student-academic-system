@@ -8982,7 +8982,7 @@ For **every term**, the app expects 3 types of columns:
             # --- TEMPLATE 1: TEACHERS & CLASSES ---
             with col1:
                 st.markdown("### 👨‍🏫 Teacher & Class Template")
-                                st.write("Creates teacher accounts and assigns their subjects. The system will automatically distribute classes based on the student list.")
+                st.write("Creates teacher accounts and assigns their subjects. The system will automatically distribute classes based on the student list.")
                 
                                                # 1. The Download Template (SINGLE TAB - 3 SECTIONS)
                 teacher_data = {
