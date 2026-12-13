@@ -8984,12 +8984,12 @@ For **every term**, the app expects 3 types of columns:
                 st.markdown("### 👨‍🏫 Teacher & Class Template")
                                 st.write("Creates teacher accounts and assigns their subjects. The system will automatically distribute classes based on the student list.")
                 
-                               # 1. The Download Template (SINGLE TAB - 3 SECTIONS)
+                                               # 1. The Download Template (SINGLE TAB - 3 SECTIONS)
                 teacher_data = {
-                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "", "SUBJECTS:", "Maths", "English"],
-                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", "", "", "", ""],
-                    "Subject": ["Maths, Physics", "English", "", "", "", "", "", "", "", ""],
-                    "Periods/Week": ["", "", "", "", "", "", "", "", "5", "4"]
+                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "Form 2 East", "", "SUBJECTS:", "Maths", "English"],
+                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", "", "", "", "", ""],
+                    "Subject": ["Maths, Physics", "English", "", "", "", "", "", "", "", "", ""],
+                    "Periods/Week": ["", "", "", "", "", "", "", "", "", "5", "4"]
                 }
                 
                 df_template = pd.DataFrame(teacher_data)
