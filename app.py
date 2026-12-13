@@ -705,29 +705,43 @@ def process_master_teacher_upload(uploaded_file):
         except Exception as e:
             errors.append(f"Teacher Row {idx+2}: {str(e)}")
             
-    # 4. THE SMART DISTRIBUTOR
-    for subject, teacher_list in teachers_by_subject.items():
-        if not teacher_list:
-            continue
+        # 4. THE SMART DISTRIBUTOR WITH DYNAMIC PERIODS (ONE TEACHER PER SUBJECT)
+    total_subjects = len(teachers_by_subject.keys())
+    
+    # Calculate periods per week dynamically. Cap at 40 total.
+    if total_subjects > 0:
+        calculated_periods = max(1, 40 // total_subjects)
+    else:
+        calculated_periods = 4
+
+    # For each class, we need to assign exactly ONE teacher per subject
+    for class_index, class_name in enumerate(all_classes):
+        for subject, teacher_list in teachers_by_subject.items():
+            if not teacher_list:
+                continue
+                
+            # THIS IS THE CRITICAL FIX: Create the subject in tt_subjects first
+            _ensure_subject_exists(subject, calculated_periods)
             
-        num_teachers = len(teacher_list)
-        
-        for class_index, class_name in enumerate(all_classes):
-            teacher_assigned = teacher_list[class_index % num_teachers]
+            # Pick one teacher for this subject using the class index (Round-Robin)
+            teacher_assigned = teacher_list[class_index % len(teacher_list)]
             
+            # Check if this subject is already in the class schedule
             existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).eq("subject_name", subject).execute()
             
             if existing.data:
+                # Update the existing row with the teacher
                 supabase.table("tt_class_teacher").update({
                     "teacher_id": teacher_assigned["id"],
-                    "periods_per_week": 4
+                    "periods_per_week": calculated_periods
                 }).eq("id", existing.data[0]["id"]).execute()
             else:
+                # Create a new row
                 supabase.table("tt_class_teacher").insert({
                     "class_name": class_name,
                     "subject_name": subject,
                     "teacher_id": teacher_assigned["id"],
-                    "periods_per_week": 4
+                    "periods_per_week": calculated_periods
                 }).execute()
 
     return {"created": created, "errors": errors}
