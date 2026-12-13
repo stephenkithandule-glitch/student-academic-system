@@ -4821,9 +4821,19 @@ if page == "Dashboard":
     
     # ... (Teacher Header, KPI Cards, Charts) ...
 
-    # 6. Quick Actions
+        # 6. Quick Actions
     st.markdown("#### ⚡ Quick Actions")
     qa1, qa2, qa3, qa4 = st.columns(4)
+    
+    # --- ADD THIS BLOCK BACK IN ---
+    btn_style = """
+    <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
+        <div style="font-size: 24px;">{}</div>
+        <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
+    </div>
+    """
+    # ------------------------------
+    
     with qa1: st.markdown(btn_style.format("#3B82F6", "📝", "Enter Marks"), unsafe_allow_html=True)
     with qa2: st.markdown(btn_style.format("#10B981", "📋", "View Class List"), unsafe_allow_html=True)
     with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View Analytics"), unsafe_allow_html=True)
