@@ -761,17 +761,26 @@ def process_master_teacher_upload(uploaded_file):
         except Exception:
             pass
 
-    # 7. THE SMART DISTRIBUTOR (One Teacher per Subject per Class)
-    for class_index, class_name in enumerate(all_classes):
+        # 7. THE SMART DISTRIBUTOR (Max 6 classes per teacher)
+    for class_name in all_classes:
         for subject, teacher_list in teachers_by_subject.items():
             if not teacher_list:
                 continue
             
-            # Get the periods for this subject (default to 4 if not found)
             periods_for_subject = subjects_dict.get(subject, 4)
             
-            # Pick a teacher using Round-Robin
-            teacher_assigned = teacher_list[class_index % len(teacher_list)]
+            # Find a teacher who is NOT overloaded
+            teacher_assigned = None
+            for t in teacher_list:
+                # Count how many classes this teacher is already assigned to
+                existing_assignments = supabase.table("tt_class_teacher").select("id").eq("teacher_id", t["id"]).execute().data or []
+                if len(existing_assignments) < 6:  # MAX 6 CLASSES PER TEACHER
+                    teacher_assigned = t
+                    break
+            
+            # If all teachers for this subject are full, leave it unassigned (NULL)
+            if not teacher_assigned:
+                continue
             
             existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).eq("subject_name", subject).execute()
             
@@ -787,7 +796,6 @@ def process_master_teacher_upload(uploaded_file):
                     "teacher_id": teacher_assigned["id"],
                     "periods_per_week": periods_for_subject
                 }).execute()
-
     return {"created": created, "errors": errors}
 
 def process_master_student_upload(df):
