@@ -625,35 +625,51 @@ def process_master_teacher_upload(uploaded_file):
     created = []
     errors = []
     
-    # 1. Read both sheets from the uploaded Excel file
+    # 1. Read the SINGLE sheet
     try:
-        df_classes = pd.read_excel(uploaded_file, sheet_name='Classes')
-        df_teachers = pd.read_excel(uploaded_file, sheet_name='Teachers')
+        df = pd.read_excel(uploaded_file)
     except Exception as e:
-        return {"created": [], "errors": [f"Could not read the Excel file. Ensure it has 'Classes' and 'Teachers' sheets. Error: {e}"]}
+        return {"created": [], "errors": [f"Could not read the Excel file. Error: {e}"]}
 
-    # 2. Process the Classes Sheet first
+    # 2. Separate Teachers and Classes
     all_classes = []
-    for idx, row in df_classes.iterrows():
-        class_name = str(row.get("Class Name", "")).strip()
-        if class_name and class_name.lower() != "nan":
-            all_classes.append(class_name)
-            try:
-                existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).limit(1).execute()
-                if not existing.data:
-                    supabase.table("tt_class_teacher").insert({
-                        "class_name": class_name,
-                        "subject_name": "FREE",
-                        "teacher_id": None,
-                        "periods_per_week": 0
-                    }).execute()
-            except Exception:
-                pass
+    is_reading_classes = False
+    teacher_rows = []
+
+    for idx, row in df.iterrows():
+        teacher_id = str(row.get("Teacher ID", "")).strip()
+        teacher_name = str(row.get("Teacher Name", "")).strip()
+        
+        if teacher_id.upper() == "CLASSES:":
+            is_reading_classes = True
+            continue
+            
+        if is_reading_classes:
+            class_name = teacher_id 
+            if class_name and class_name.lower() != "nan":
+                all_classes.append(class_name)
+        else:
+            if teacher_name and teacher_name.lower() != "nan":
+                teacher_rows.append(row)
 
     if not all_classes:
-        return {"created": [], "errors": ["No classes found in the 'Classes' sheet."]}
+        return {"created": [], "errors": ["No classes found in the file. Remember to put 'CLASSES:' below the teachers."]}
 
-    # 3. Process the Teachers Sheet
+    # 3. Create classes
+    for class_name in all_classes:
+        try:
+            existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).limit(1).execute()
+            if not existing.data:
+                supabase.table("tt_class_teacher").insert({
+                    "class_name": class_name,
+                    "subject_name": "FREE",
+                    "teacher_id": None,
+                    "periods_per_week": 0
+                }).execute()
+        except Exception:
+            pass
+
+    # 4. Process Teachers
     try:
         existing_users = supabase.table("users").select("username").execute().data or []
         taken_usernames = {r["username"] for r in existing_users}
@@ -662,7 +678,7 @@ def process_master_teacher_upload(uploaded_file):
 
     teachers_by_subject = {}
     
-    for idx, row in df_teachers.iterrows():
+    for row in teacher_rows:
         try:
             teacher_id = str(row.get("Teacher ID", "")).strip()
             full_name = str(row.get("Teacher Name", "")).strip()
@@ -675,21 +691,29 @@ def process_master_teacher_upload(uploaded_file):
             password = _generate_password()
             hashed_pw = hash_password(password)
             
-            supabase.table("users").insert({
+            supabase.table("users").upsert({
                 "username": username,
                 "password": hashed_pw,
                 "role": "teacher",
                 "student_name": full_name,
                 "teacher_type": "subject_teacher" 
-            }).execute()
+            }, on_conflict="username").execute()
             
-            tt_res = supabase.table("tt_teachers").insert({
-                "full_name": full_name,
-                "subjects_taught": subject,
-                "max_periods_per_day": 6
-            }).execute()
+            existing_tt = supabase.table("tt_teachers").select("id").eq("full_name", full_name).execute()
             
-            teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
+            if existing_tt.data:
+                teacher_tt_id = existing_tt.data[0]["id"]
+                supabase.table("tt_teachers").update({
+                    "subjects_taught": subject,
+                    "max_periods_per_day": 6
+                }).eq("id", teacher_tt_id).execute()
+            else:
+                tt_res = supabase.table("tt_teachers").insert({
+                    "full_name": full_name,
+                    "subjects_taught": subject,
+                    "max_periods_per_day": 6
+                }).execute()
+                teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
             
             if subject not in teachers_by_subject:
                 teachers_by_subject[subject] = []
@@ -703,40 +727,34 @@ def process_master_teacher_upload(uploaded_file):
             })
             
         except Exception as e:
-            errors.append(f"Teacher Row {idx+2}: {str(e)}")
+            errors.append(f"Teacher Row Error: {str(e)}")
             
-        # 4. THE SMART DISTRIBUTOR WITH DYNAMIC PERIODS (ONE TEACHER PER SUBJECT)
-    total_subjects = len(teachers_by_subject.keys())
-    
-    # Calculate periods per week dynamically. Cap at 40 total.
-    if total_subjects > 0:
-        calculated_periods = max(1, 40 // total_subjects)
-    else:
-        calculated_periods = 4
+    # 5. Smart Distributor
+    for class_name in all_classes:
+        try:
+            supabase.table("tt_class_teacher").delete().eq("class_name", class_name).eq("subject_name", "FREE").execute()
+        except Exception:
+            pass
 
-    # For each class, we need to assign exactly ONE teacher per subject
+    total_subjects = len(teachers_by_subject.keys())
+    calculated_periods = max(1, 40 // total_subjects) if total_subjects > 0 else 4
+
     for class_index, class_name in enumerate(all_classes):
         for subject, teacher_list in teachers_by_subject.items():
             if not teacher_list:
                 continue
                 
-            # THIS IS THE CRITICAL FIX: Create the subject in tt_subjects first
             _ensure_subject_exists(subject, calculated_periods)
-            
-            # Pick one teacher for this subject using the class index (Round-Robin)
             teacher_assigned = teacher_list[class_index % len(teacher_list)]
             
-            # Check if this subject is already in the class schedule
             existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).eq("subject_name", subject).execute()
             
             if existing.data:
-                # Update the existing row with the teacher
                 supabase.table("tt_class_teacher").update({
                     "teacher_id": teacher_assigned["id"],
                     "periods_per_week": calculated_periods
                 }).eq("id", existing.data[0]["id"]).execute()
             else:
-                # Create a new row
                 supabase.table("tt_class_teacher").insert({
                     "class_name": class_name,
                     "subject_name": subject,
