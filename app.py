@@ -798,32 +798,36 @@ def process_master_teacher_upload(uploaded_file):
         except Exception:
             pass
 
-        # 7. THE SMART DISTRIBUTOR (Max 6 classes per teacher)
-        # CLEAR OLD ASSIGNMENTS FIRST
+            # 7. THE SMART DISTRIBUTOR (One Teacher per Subject per Class)
+    # We will keep track of who is teaching what to which class.
+    class_subject_teacher_lock = {}
+
     for class_name in all_classes:
-        try:
-            supabase.table("tt_class_teacher").delete().eq("class_name", class_name).execute()
-        except Exception:
-            pass
         for subject, teacher_list in teachers_by_subject.items():
             if not teacher_list:
                 continue
             
             periods_for_subject = subjects_dict.get(subject, 4)
             
-            # Find a teacher who is NOT overloaded
-            teacher_assigned = None
-            for t in teacher_list:
-                # Count how many classes this teacher is already assigned to
-                existing_assignments = supabase.table("tt_class_teacher").select("id").eq("teacher_id", t["id"]).execute().data or []
-                if len(existing_assignments) < 6:  # MAX 6 CLASSES PER TEACHER
-                    teacher_assigned = t
-                    break
-            
-            # If all teachers for this subject are full, leave it unassigned (NULL)
-            if not teacher_assigned:
-                continue
-            
+            # Check if we already locked a teacher for this class and subject
+            lock_key = (class_name, subject)
+            if lock_key in class_subject_teacher_lock:
+                teacher_assigned = class_subject_teacher_lock[lock_key]
+            else:
+                # Find a teacher with capacity
+                teacher_assigned = None
+                for t in teacher_list:
+                    existing_assignments = supabase.table("tt_class_teacher").select("id").eq("teacher_id", t["id"]).execute().data or []
+                    if len(existing_assignments) < 6:
+                        teacher_assigned = t
+                        break
+                
+                if not teacher_assigned:
+                    continue # Skip if all teachers are full
+                
+                # LOCK IT IN
+                class_subject_teacher_lock[lock_key] = teacher_assigned
+
             existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).eq("subject_name", subject).execute()
             
             if existing.data:
@@ -2064,11 +2068,9 @@ def tt_generate_timetable(max_seconds=300):
             for pi in range(len(period_nos)):
                 if solver.Value(x[(c, s, di, pi)]) == 1:
                     room = None
-                    if s == "Chemistry":
-                        room = "Chemistry Lab"
-                    elif s == "Biology":
-                        room = "Biology Lab"
-                    elif s == "Computer":
+                    if s in ["Chemistry", "Biology", "Physics"]:
+                        room = "Science Lab"
+                    elif s in ["Computer", "Computer Studies"]:
                         room = "Computer Lab"
                     rows_to_insert.append({
                         "class_name": c,
