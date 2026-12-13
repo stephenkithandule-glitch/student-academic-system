@@ -651,6 +651,9 @@ def process_master_teacher_upload(uploaded_file):
         if col_a.upper() == "SUBJECTS:":
             current_section = "SUBJECTS"
             continue
+        if col_a.upper() == "ROOMS:":
+            current_section = "ROOMS"
+            continue
             
         if current_section == "TEACHERS":
             if col_b and col_b.lower() != "nan":
@@ -659,6 +662,31 @@ def process_master_teacher_upload(uploaded_file):
             if col_a and col_a.lower() != "nan":
                 all_classes.append(col_a)
         elif current_section == "SUBJECTS":
+            elif current_section == "ROOMS":
+            if col_a and col_a.lower() != "nan":
+                room_name = col_a
+                try:
+                    capacity = int(float(col_b)) if col_b and col_b.lower() != "nan" else 1
+                except:
+                    capacity = 1
+                mapped_subjects = col_c if col_c and col_c.lower() != "nan" else ""
+                
+                # Save to database
+                try:
+                    existing_room = supabase.table("tt_rooms").select("id").eq("room_name", room_name).execute()
+                    if existing_room.data:
+                        supabase.table("tt_rooms").update({
+                            "capacity": capacity,
+                            "mapped_subjects": mapped_subjects
+                        }).eq("id", existing_room.data[0]["id"]).execute()
+                    else:
+                        supabase.table("tt_rooms").insert({
+                            "room_name": room_name,
+                            "capacity": capacity,
+                            "mapped_subjects": mapped_subjects
+                        }).execute()
+                except Exception as e:
+                    errors.append(f"Room Error: {str(e)}")
             if col_a and col_a.lower() != "nan":
                 # col_a is Subject Name, col_d is Periods per Week
                 try:
@@ -9009,10 +9037,10 @@ For **every term**, the app expects 3 types of columns:
                 
                 # 1. The Download Template (SINGLE TAB - 3 SECTIONS)
                 teacher_data = {
-                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "Form 2 East", "", "SUBJECTS:", "Maths", "English"],
-                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", "", "", "", "", ""],
-                    "Subject": ["Maths, Physics", "English", "", "", "", "", "", "", "", "", ""],
-                    "Periods/Week": ["", "", "", "", "", "", "", "", "", "5", "4"]
+                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "", "SUBJECTS:", "Maths", "Biology", "", "ROOMS:", "Science Lab", "Computer Lab"],
+                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", "", "", "", "", "", "", "", ""],
+                    "Subject": ["Maths, Physics", "English", "", "", "", "", "", "", "", "", "", "", "Biology, Chemistry", "Computer Studies"],
+                    "Periods/Week": ["", "", "", "", "", "", "", "", "5", "4", "", "", "2", "1"]
                 }
                 
                 df_template = pd.DataFrame(teacher_data)
