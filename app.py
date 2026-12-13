@@ -4870,7 +4870,66 @@ if page == "Dashboard":
                     grid_data.append(row)
                 
                 df_grid = pd.DataFrame(grid_data)
-                st.dataframe(df_grid, use_container_width=True, hide_index=True)
+                st.dataframe(df_grid, use_container_width=True, hide_index=True
+                
+                # --- PDF DOWNLOAD BUTTON ---
+                import io
+                from reportlab.lib.pagesizes import A4
+                from reportlab.lib import colors
+                from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+                from reportlab.lib.units import mm
+                from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+                
+                def create_teacher_pdf(df, teacher_name, school_name):
+                    buf = io.BytesIO()
+                    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=15*mm, bottomMargin=15*mm)
+                    
+                    styles = getSampleStyleSheet()
+                    title_style = ParagraphStyle("Title", parent=styles["Title"], fontSize=16, alignment=1)
+                    meta_style = ParagraphStyle("Meta", parent=styles["Normal"], fontSize=10, alignment=1)
+                    
+                    story = []
+                    story.append(Paragraph(f"<b>{school_name}</b>", title_style))
+                    story.append(Paragraph("TEACHER TIMETABLE", meta_style))
+                    story.append(Paragraph(f"Teacher: {teacher_name}", meta_style))
+                    story.append(Spacer(1, 10))
+                    
+                    table_data = [["Period"] + ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]]
+                    for _, row in df.iterrows():
+                        table_data.append([
+                            str(row["Period"]),
+                            str(row["Monday"]),
+                            str(row["Tuesday"]),
+                            str(row["Wednesday"]),
+                            str(row["Thursday"]),
+                            str(row["Friday"])
+                        ])
+                    
+                    t = Table(table_data, colWidths=[20*mm, 32*mm, 32*mm, 32*mm, 32*mm, 32*mm])
+                    t.setStyle(TableStyle([
+                        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
+                        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('FONTSIZE', (0, 0), (-1, -1), 7),
+                        ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+                        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor("#f0f0f0")])
+                    ]))
+                    
+                    story.append(t)
+                    doc.build(story)
+                    buf.seek(0)
+                    return buf
+                
+                pdf_buffer = create_teacher_pdf(df_grid, teacher_name, st.session_state.get("school_name", "SCHOOL"))
+                
+                st.download_button(
+                    label="📥 Download My Timetable (PDF)",
+                    data=pdf_buffer.getvalue(),
+                    file_name=f"{teacher_name}_Timetable.pdf",
+                    mime="application/pdf",
+                    use_container_width=True
+                )
             else:
                 st.info("No timetable generated yet.")
         else:
