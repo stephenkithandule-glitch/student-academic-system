@@ -4203,11 +4203,13 @@ elif st.session_state.user_role == "student":
     nav_items = ["My Dashboard", "Learning Centre", "Online Tests & Quizzes", "My Profile", "Change Password", "❓ Help & Guides"]
 elif st.session_state.user_role == "parent":
     nav_items = ["Parent Portal", "Change Password", "❓ Help & Guides"]
-elif st.session_state.user_role == "teacher":
-    # Teachers should NOT see Streams or the Master Merit List
-    nav_items = ["Dashboard", "Students", "Academic Results", "Reports", "Learning Centre", "Online Tests & Quizzes", "Settings", "❓ Help & Guides"]
-else:
-    nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Settings", "❓ Help & Guides"]
+    # 2. Teacher-Specific Alerts
+    st.markdown("""
+    <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
+        <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ ACTION REQUIRED</div>
+        <div style="font-size: 14px;">🔴 You have 2 classes pending marks submission.</div>
+    </div>
+    """, unsafe_allow_html=True)
 
 page = st.sidebar.radio("Navigation", nav_items)
 st.sidebar.caption(f"Signed in as: **{st.session_state.user_role.title()}**")
@@ -9167,51 +9169,54 @@ For **every term**, the app expects 3 types of columns:
                 # ============================================================
         # TAB 14: Bulk Import
     # ============================================================
-    with tab_bulk:
+        with tab_bulk:
         if st.session_state.user_role not in ["admin", "exams"]:
             st.info("🔒 Only administrators and examination officers can bulk-import accounts.")
         else:
             st.subheader("📦 Master Bulk Imports")
-            # ... rest of the code ...
-            st.info("Download the template, fill it out, and upload it here. This single file will create accounts, assign roles, and generate passwords.")
+            st.info("Download the templates, fill them out, and upload them here.")
             
             col1, col2 = st.columns(2)
 
-            # --- TEMPLATE 1: TEACHERS, CLASSES & SUBJECTS ---
+            # --- TEMPLATE 1: TEACHERS, CLASSES, SUBJECTS, ROOMS ---
             with col1:
                 st.markdown("### 👨‍🏫 Master Setup Template")
-                st.write("Creates teacher accounts, registers classes, and defines subjects with their weekly periods.")
+                # ... (The template code we already built) ...
                 
-                # 1. The Download Template (SINGLE TAB - 3 SECTIONS)
-                teacher_data = {
-                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "", "SUBJECTS:", "Maths", "Biology", "", "ROOMS:", "Science Lab", "Computer Lab"],
-                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", "", "", "", "", "", "", "", ""],
-                    "Subject": ["Maths, Physics", "English", "", "", "", "", "", "", "", "", "", "", "Biology, Chemistry", "Computer Studies"],
-                    "Periods/Week": ["", "", "", "", "", "", "", "", "5", "4", "", "", "2", "1"]
+            # --- TEMPLATE 2: STUDENTS & PARENTS ---
+            with col2:
+                st.markdown("### 👨‍🎓 Student & Parent Template")
+                st.write("Creates student and parent accounts, links them, and feeds the Clerk/Matron.")
+                
+                student_data = {
+                    "Admission No": ["1023", "1024"],
+                    "Student Name": ["John Mwangi", "Mary Njeri"],
+                    "Class/Stream": ["Form 1 East", "Form 2 West"],
+                    "Parent Name": ["David Mwangi", "Jane Njeri"],
+                    "Parent Phone": ["0712345678", "0723456789"],
+                    "Parent Email": ["david@email.com", "jane@email.com"]
                 }
-                
-                df_template = pd.DataFrame(teacher_data)
-                
-                buffer_t = io.BytesIO()
-                with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
-                    df_template.to_excel(writer, index=False, sheet_name='Master Setup')
+                df_students = pd.DataFrame(student_data)
+                buffer_s = io.BytesIO()
+                with pd.ExcelWriter(buffer_s, engine='xlsxwriter') as writer:
+                    df_students.to_excel(writer, index=False, sheet_name='Students')
                 
                 st.download_button(
-                    label="📥 Download Master Setup Template",
-                    data=buffer_t.getvalue(),
-                    file_name="Master_School_Setup.xlsx",
+                    label="📥 Download Student Template",
+                    data=buffer_s.getvalue(),
+                    file_name="Master_Student_Template.xlsx",
                     mime="application/vnd.ms-excel",
                     use_container_width=True
                 )
                 
-                # 2. The Upload Area
-                st.markdown("**Upload Filled Master Setup File:**")
-                uploaded_teachers = st.file_uploader("Choose Excel File", type=["xlsx"], key="teacher_upload")
-                if uploaded_teachers:
+                st.markdown("**Upload Filled Student File:**")
+                uploaded_students = st.file_uploader("Choose Student Excel", type=["xlsx"], key="student_upload")
+                if uploaded_students:
                     st.success("File loaded. Click below to process.")
-                    if st.button("Process Master Upload", type="primary"):
-                        with st.spinner("Creating classes, accounts, subjects, and auto-distributing..."):
-                            result = process_master_teacher_upload(uploaded_teachers)
+                    if st.button("Process Student Upload", type="primary"):
+                        with st.spinner("Creating Student and Parent accounts..."):
+                            df_s = pd.read_excel(uploaded_students)
+                            result = process_master_student_upload(df_s)
                             
                             if result["created"]:
                                 st.success(f"✅ Successfully created {len(result['created'])} accounts!")
@@ -9219,7 +9224,7 @@ For **every term**, the app expects 3 types of columns:
                                 st.download_button(
                                     label="📥 Download Passwords (Excel)",
                                     data=excel_data,
-                                    file_name="Teacher_Passwords.xlsx",
+                                    file_name="Student_Parent_Passwords.xlsx",
                                     mime="application/vnd.ms-excel"
                                 )
                             if result["errors"]:
