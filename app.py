@@ -9173,7 +9173,7 @@ For **every term**, the app expects 3 types of columns:
                     st.subheader("📦 Master Bulk Imports")
                     st.info("Download the templates, fill them out, and upload them here.")
             
-            col1, col2 = st.columns(2)
+                    col1, col2 = st.columns(2)
 
             # --- TEMPLATE 1: TEACHERS, CLASSES, SUBJECTS, ROOMS ---
             with col1:
