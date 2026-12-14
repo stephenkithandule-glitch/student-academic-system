@@ -9166,20 +9166,62 @@ For **every term**, the app expects 3 types of columns:
                 # ============================================================
         # TAB 14: Bulk Import
     # ============================================================
-        with tab_bulk:
-            if st.session_state.user_role not in ["admin", "exams"]:
-                st.info("🔒 Only administrators and examination officers can bulk-import accounts.")
-            else:
-                st.subheader("📦 Master Bulk Imports")
-                st.info("Download the templates, fill them out, and upload them here.")
+            with tab_bulk:
+        if st.session_state.user_role not in ["admin", "exams"]:
+            st.info("🔒 Only administrators and examination officers can bulk-import accounts.")
+        else:
+            st.subheader("📦 Master Bulk Imports")
+            st.info("Download the templates, fill them out, and upload them here.")
             
             col1, col2 = st.columns(2)
 
             # --- TEMPLATE 1: TEACHERS, CLASSES, SUBJECTS, ROOMS ---
             with col1:
                 st.markdown("### 👨‍🏫 Master Setup Template")
-                # ... (The template code we already built) ...
+                st.write("Creates teacher accounts, registers classes, subjects, and rooms.")
                 
+                teacher_data = {
+                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "", "SUBJECTS:", "Maths", "English", "", "ROOMS:", "Science Lab", "Computer Lab"],
+                    "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", "", "", "", "", "", "", "", ""],
+                    "Subject": ["Maths, Physics", "English", "", "", "", "", "", "", "", "", "", "", "Biology, Chemistry", "Computer Studies"],
+                    "Periods/Week": ["", "", "", "", "", "", "", "", "5", "4", "", "", "2", "1"]
+                }
+                
+                df_template = pd.DataFrame(teacher_data)
+                buffer_t = io.BytesIO()
+                with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
+                    df_template.to_excel(writer, index=False, sheet_name='Master Setup')
+                
+                st.download_button(
+                    label="📥 Download Master Setup Template",
+                    data=buffer_t.getvalue(),
+                    file_name="Master_School_Setup.xlsx",
+                    mime="application/vnd.ms-excel",
+                    use_container_width=True
+                )
+                
+                st.markdown("**Upload Filled Master Setup File:**")
+                uploaded_teachers = st.file_uploader("Choose Master Setup Excel", type=["xlsx"], key="teacher_upload")
+                if uploaded_teachers:
+                    st.success("File loaded. Click below to process.")
+                    if st.button("Process Master Upload", type="primary"):
+                        with st.spinner("Creating classes, accounts, subjects, and auto-distributing..."):
+                            result = process_master_teacher_upload(uploaded_teachers)
+                            
+                            if result["created"]:
+                                st.success(f"✅ Successfully created {len(result['created'])} accounts!")
+                                excel_data = generate_credentials_excel(result["created"])
+                                st.download_button(
+                                    label="📥 Download Passwords (Excel)",
+                                    data=excel_data,
+                                    file_name="Teacher_Passwords.xlsx",
+                                    mime="application/vnd.ms-excel"
+                                )
+                            if result["errors"]:
+                                st.error("Some rows failed to upload:")
+                                for err in result["errors"]:
+                                    st.write(err)
+
             # --- TEMPLATE 2: STUDENTS & PARENTS ---
             with col2:
                 st.markdown("### 👨‍🎓 Student & Parent Template")
@@ -9229,10 +9271,5 @@ For **every term**, the app expects 3 types of columns:
                                 for err in result["errors"]:
                                     st.write(err)
 
-            # --- TEMPLATE 2: STUDENTS & PARENTS (Leave as is) ---
-            with col2:
-                st.markdown("### 👨‍🎓 Student & Parent Template")
-                # ... (Your existing student template code goes here) ...
-            
             st.divider()
             st.success("✅ All data is stored in Supabase — it persists across app restarts.")
