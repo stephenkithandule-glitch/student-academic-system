@@ -9167,11 +9167,11 @@ For **every term**, the app expects 3 types of columns:
         # TAB 14: Bulk Import
     # ============================================================
             with tab_bulk:
-        if st.session_state.user_role not in ["admin", "exams"]:
-            st.info("🔒 Only administrators and examination officers can bulk-import accounts.")
-        else:
-            st.subheader("📦 Master Bulk Imports")
-            st.info("Download the templates, fill them out, and upload them here.")
+                if st.session_state.user_role not in ["admin", "exams"]:
+                    st.info("🔒 Only administrators and examination officers can bulk-import accounts.")
+                else:
+                    st.subheader("📦 Master Bulk Imports")
+                    st.info("Download the templates, fill them out, and upload them here.")
             
             col1, col2 = st.columns(2)
 
