@@ -5355,18 +5355,20 @@ elif page == "Academic Results":
         st.dataframe(class_df[display_cols], use_container_width=True, hide_index=True)
         st.stop()
 
-    # --- SUBJECT TEACHER: EDITABLE MARK ENTRY ---
+        # --- SUBJECT TEACHER: EDITABLE MARK ENTRY ---
     st.subheader("📝 Enter Marks")
     st.caption("Select a class and subject, enter marks, then submit for approval.")
 
-    # Classes this teacher teaches
+    # Get this teacher's assignments from timetable
     try:
-        assignments = supabase.table("tt_class_teacher").select("class_name, subject_name").eq("teacher_id", None).execute().data or []
+        tt_t = supabase.table("tt_teachers").select("id, subjects_taught").eq("full_name", st.session_state.get("student_name", "")).execute().data
+        teacher_tt_id = tt_t[0]["id"] if tt_t else None
+        assignments = supabase.table("tt_class_teacher").select("class_name, subject_name").eq("teacher_id", teacher_tt_id).execute().data or []
     except Exception:
         assignments = []
 
-    # For now, allow the teacher to pick from the classes in the data
-    classes = sorted(df[data["stream_col"]].astype(str).unique().tolist())
+    my_classes = sorted(set(a["class_name"] for a in assignments if a.get("class_name")))
+    classes = my_classes if my_classes else sorted(df[data["stream_col"]].astype(str).unique().tolist())
     selected_class = st.selectbox("Select Class", classes)
 
     subject_options = my_subjects if my_subjects else [clean_label(s) for s in data["subject_cols"]]
@@ -5377,7 +5379,6 @@ elif page == "Academic Results":
         st.warning("No students in this class.")
         st.stop()
 
-    # Find the subject column
     subject_col = None
     for c in data["subject_cols"]:
         if clean_label(c).lower() == selected_subject.lower():
@@ -5388,12 +5389,25 @@ elif page == "Academic Results":
         st.warning(f"Subject '{selected_subject}' not found in the results data.")
         st.stop()
 
-    st.markdown(f"**{selected_subject} — {selected_class}**")
+    term = data.get("analysis_term", "y3t1")
+    st.markdown(f"**{selected_subject} — {selected_class} — {term.upper()}**")
+
+    existing_marks = {}
+    try:
+        rows = supabase.table("marks").select("*").eq("class_name", selected_class).eq("subject_name", selected_subject).eq("term", term).execute().data or []
+        for r in rows:
+            existing_marks[str(r["student_username"])] = r
+    except Exception:
+        pass
+
     marks_input = {}
     for _, srow in class_df.iterrows():
         student_name = str(srow[data["name_col"]])
         adm = str(srow[data["admission_col"]]) if "admission_col" in data else student_name
-        current = float(srow[subject_col]) if pd.notna(srow[subject_col]) else 0.0
+        if adm in existing_marks and existing_marks[adm].get("mark") is not None:
+            current = float(existing_marks[adm]["mark"])
+        else:
+            current = float(srow[subject_col]) if pd.notna(srow[subject_col]) else 0.0
         marks_input[adm] = st.number_input(
             f"{student_name} ({adm})",
             min_value=0.0, max_value=100.0,
@@ -5401,95 +5415,46 @@ elif page == "Academic Results":
             key=f"mark_{adm}_{selected_subject}"
         )
 
-    if st.button("💾 Save Draft"):
-        st.success("Draft saved (placeholder — will write to marks table next).")
-    st.subheader("📝 Academic Results Entry & Editing")
-    st.caption("Enter or correct subject marks. Changes are saved to the cloud.")
+    col_a, col_b = st.columns(2)
+    with col_a:
+        save_draft = st.button("💾 Save Draft", use_container_width=True)
+    with col_b:
+        submit_marks = st.button("✅ Submit for Approval", type="primary", use_container_width=True)
 
-    raw_df = st.session_state.get("raw_data")
-    if raw_df is None or raw_df.empty:
-        st.warning("No student data is loaded. Upload your Excel file first.")
-        st.stop()
+    def save_marks(status_value):
+        saved = 0
+        for adm, value in marks_input.items():
+            row = class_df[class_df[data["admission_col"]].astype(str) == adm] if "admission_col" in data else class_df[class_df[data["name_col"]].astype(str) == adm]
+            if row.empty:
+                continue
+            sname = str(row.iloc[0][data["name_col"]])
+            payload = {
+                "student_username": adm,
+                "student_name": sname,
+                "class_name": selected_class,
+                "subject_name": selected_subject,
+                "term": term,
+                "mark": float(value),
+                "status": status_value,
+                "submitted_by": st.session_state.get("username"),
+                "submitted_at": datetime.now().isoformat() if status_value == "submitted" else None,
+                "updated_at": datetime.now().isoformat(),
+            }
+            try:
+                supabase.table("marks").upsert(payload, on_conflict="student_username,subject_name,term").execute()
+                saved += 1
+            except Exception as e:
+                st.error(f"Failed to save {adm}: {e}")
+        return saved
 
-    working = raw_df.copy()
-    _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
-    if not raw_terms:
-        st.error("No term columns were detected.")
-        st.stop()
+    if save_draft:
+        saved = save_marks("draft")
+        st.success(f"✅ Saved {saved} marks as draft.")
 
-    term_choice = st.selectbox(
-        "📅 Select term to edit",
-        raw_terms,
-        index=raw_terms.index(data["analysis_term"]) if data["analysis_term"] in raw_terms else len(raw_terms) - 1,
-        format_func=lambda x: x.upper(),
-    )
-
-    avg_col = raw_avg_cols[raw_terms.index(term_choice)]
-    term_subjects = [
-        c for c in working.columns
-        if term_choice in str(c).lower()
-        and c != avg_col
-        and "avg" not in str(c).lower()
-        and "total" not in str(c).lower()
-        and c not in [raw_name_col, raw_stream_col]
-    ]
-    term_subjects = [
-        c for c in term_subjects
-        if pd.to_numeric(working[c], errors="coerce").notna().any()
-    ]
-
-    if not term_subjects:
-        st.warning(f"No subject columns were detected for {term_choice.upper()}.")
-        st.stop()
-
-    result_names = working[raw_name_col].astype(str).tolist()
-    selected_result_student = st.selectbox("👤 Select student", result_names, key="results_student_select")
-    idx = working.index[working[raw_name_col].astype(str) == selected_result_student].tolist()[0]
-    current = working.loc[idx]
-    st.metric("Stream", str(current[raw_stream_col]))
-    st.markdown(f"### {selected_result_student} — {term_choice.upper()}")
-
-    score_inputs = {}
-    grid = st.columns(3)
-    for i, col in enumerate(term_subjects):
-        value = pd.to_numeric(current[col], errors="coerce")
-        value = 0.0 if pd.isna(value) else float(value)
-        value = max(0.0, min(100.0, value))
-        score_inputs[col] = grid[i % 3].number_input(
-            clean_label(col), min_value=0.0, max_value=100.0, value=value, step=1.0,
-            key=f"result_score_{idx}_{term_choice}_{col}",
-        )
-
-    proposed_total, maximum_marks, proposed_average = result_summary(score_inputs.values())
-    a, b, c, d = st.columns(4)
-    a.metric("Total Marks", f"{proposed_total:.1f} / {maximum_marks}")
-    b.metric("Percentage / Average", f"{proposed_average:.1f}%")
-    c.metric("Overall Grade", grade(proposed_average))
-    old_avg = pd.to_numeric(current[avg_col], errors="coerce")
-    old_avg = 0.0 if pd.isna(old_avg) else float(old_avg)
-    d.metric("Previous Average", f"{old_avg:.1f}%")
-
-    if st.button("💾 Save Academic Results", type="primary", use_container_width=True, key="save_academic_results"):
-        for col, value in score_inputs.items():
-            working.loc[idx, col] = value
-        working.loc[idx, avg_col] = proposed_average
-        st.session_state.raw_data = working
-        st.session_state.data = prepare_data(working, data["analysis_term"])
-        save_results_store(working)
-        st.success(f"Saved {term_choice.upper()} results. Average: {proposed_average:.1f}%. Saved to cloud.")
-        st.rerun()
-
-    st.markdown("### 📊 Current subject results")
-    current_rows = []
-    for col in term_subjects:
-        raw_score = pd.to_numeric(working.loc[idx, col], errors="coerce")
-        score = 0.0 if pd.isna(raw_score) else float(raw_score)
-        current_rows.append({"Subject": clean_label(col), "Mark": score})
-    st.dataframe(pd.DataFrame(current_rows), use_container_width=True, hide_index=True)
-    current_total = sum(row["Mark"] for row in current_rows)
-    current_max = len(current_rows) * 100
-    current_pct = (current_total / current_max * 100) if current_max else 0.0
-    st.markdown(f"**Total Marks:** {current_total:.1f} / {current_max} &nbsp;&nbsp; **Average:** {current_pct:.1f}% &nbsp;&nbsp; **Grade:** {grade(current_pct)}")
+    if submit_marks:
+        saved = save_marks("submitted")
+        st.success(f"✅ Submitted {saved} marks for Exams Officer approval.")
+        st.info("Once submitted, you cannot edit these marks. Contact the Exams Officer to reject and unlock if correction is needed.")
 
 
 # ============================================================
