@@ -4204,7 +4204,8 @@ elif st.session_state.user_role == "student":
 elif st.session_state.user_role == "parent":
     nav_items = ["Parent Portal", "Change Password", "❓ Help & Guides"]
 elif st.session_state.user_role == "teacher":
-    nav_items = ["Dashboard", "Students", "Academic Results", "Streams", "Master Merit List", "Reports", "Learning Centre", "Online Tests & Quizzes", "Settings", "❓ Help & Guides"]
+    # Teachers should NOT see Streams or the Master Merit List
+    nav_items = ["Dashboard", "Students", "Academic Results", "Reports", "Learning Centre", "Online Tests & Quizzes", "Settings", "❓ Help & Guides"]
 else:
     nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Settings", "❓ Help & Guides"]
 
@@ -4719,44 +4720,52 @@ if page == "Dashboard":
     """, unsafe_allow_html=True)
 
     # 3. The KPI Cards
-            # 3. The KPI Cards
+                # 1. Teacher-Specific KPI Cards
     col1, col2, col3, col4 = st.columns(4)
     
     with col1:
-        st.markdown(f"""
+        st.markdown("""
         <div class="kpi-card kpi-green">
-            <div class="kpi-label">Fees Collected</div>
-            <div class="kpi-value">{fees_collected}</div>
-            <div class="kpi-delta">▲ 12% this term</div>
+            <div class="kpi-label">My Classes</div>
+            <div class="kpi-value">3</div>
+            <div class="kpi-delta">Form 1 East, Form 2 West, Form 3 South</div>
         </div>
         """, unsafe_allow_html=True)
         
     with col2:
-        st.markdown(f"""
-        <div class="kpi-card kpi-red">
-            <div class="kpi-label">Outstanding</div>
-            <div class="kpi-value">{outstanding}</div>
-            <div class="kpi-delta">▼ 5% this term</div>
+        st.markdown("""
+        <div class="kpi-card kpi-blue">
+            <div class="kpi-label">My Students</div>
+            <div class="kpi-value">120</div>
+            <div class="kpi-delta">Across my classes</div>
         </div>
         """, unsafe_allow_html=True)
         
     with col3:
-        st.markdown(f"""
-        <div class="kpi-card kpi-blue">
-            <div class="kpi-label">Students</div>
-            <div class="kpi-value">{real_students}</div>
-            <div class="kpi-delta">▲ Active enrolled</div>
+        st.markdown("""
+        <div class="kpi-card kpi-red">
+            <div class="kpi-label">Pending Marks</div>
+            <div class="kpi-value">2</div>
+            <div class="kpi-delta">Needs attention</div>
         </div>
         """, unsafe_allow_html=True)
         
     with col4:
-        st.markdown(f"""
+        st.markdown("""
         <div class="kpi-card kpi-purple">
-            <div class="kpi-label">School Mean</div>
-            <div class="kpi-value">{real_mean:.1f}%</div>
-            <div class="kpi-delta">▲ Term average</div>
+            <div class="kpi-label">My Subject Mean</div>
+            <div class="kpi-value">72.4%</div>
+            <div class="kpi-delta">▲ Maths average</div>
         </div>
         """, unsafe_allow_html=True)
+
+    # 2. Teacher-Specific Alerts
+    st.markdown("""
+    <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
+        <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ ACTION REQUIRED</div>
+        <div style="font-size: 14px;">🔴 You have 2 classes pending marks submission.</div>
+    </div>
+    """, unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
 
