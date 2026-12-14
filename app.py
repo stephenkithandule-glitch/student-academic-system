@@ -919,6 +919,7 @@ def process_master_student_upload(df):
             supabase.table("students").upsert({
                 "username": student_username,
                 "student_full_name": student_name,
+                "class_name": stream,   # <-- ADD THIS
                 "created_at": datetime.now().isoformat()
             }, on_conflict="username").execute()
             
@@ -5374,6 +5375,23 @@ elif page == "Academic Results":
     subject_options = my_subjects if my_subjects else [clean_label(s) for s in data["subject_cols"]]
     selected_subject = st.selectbox("Select Subject", subject_options)
 
+    # Match students by class from the students table (not the short stream code)
+try:
+    class_students = supabase.table("students").select("username, student_full_name").execute().data or []
+except Exception:
+    class_students = []
+
+# Also try matching the results data by admission number
+if "admission_col" in data:
+    admitted = df[data["admission_col"]].astype(str).tolist()
+    # find students whose username is in the results data
+    matched = [s for s in class_students if str(s["username"]) in admitted]
+    if matched:
+        names = [s["student_full_name"] for s in matched]
+        class_df = df[df[data["name_col"]].astype(str).isin(names)]
+    else:
+        class_df = df[df[data["stream_col"]].astype(str) == selected_class]
+else:
     class_df = df[df[data["stream_col"]].astype(str) == selected_class]
     if class_df.empty:
         st.warning("No students in this class.")
