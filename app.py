@@ -4542,93 +4542,81 @@ if page == "Parent Portal":
 # STUDENT DASHBOARD
 # ============================================================
 
-if page == "My Dashboard":
-    st.subheader("🎓 My Academic Dashboard")
-
-    student_profile = get_student_profile(st.session_state.username)
-    if not student_profile:
-        st.error("No student record is linked to this account. Please contact the school administrator.")
+elif page == "My Dashboard":
+    # --- CHECK IF RESULTS ARE RELEASED ---
+    try:
+        setting = supabase.table("school_settings").select("results_released").eq("id", 1).execute().data
+        is_released = setting[0]["results_released"] if setting else False
+    except Exception:
+        is_released = False
+        
+    if not is_released:
+        st.warning("🔒 Results have not been released yet. Please check back later.")
         st.stop()
+    # --- AUTO-LOAD RESULTS FROM DATABASE ---
+    if st.session_state.get("data") is None:
+        saved_df = load_results_store()
+        if saved_df is not None and not saved_df.empty:
+            try:
+                st.session_state.data = prepare_data(saved_df, detect_terms_from_columns(saved_df.columns)[-1])
+            except Exception:
+                pass
+   
 
-    linked_name = (student_profile.get("student_full_name") or "").strip()
-    if not linked_name:
-        st.warning("Your account is not yet linked to a student name. Please contact the school administrator.")
+    
+
+    if st.session_state.get("data") is None:
+        st.info("Results are not yet loaded. Please contact the school administration.")
         st.stop()
-
-    if data is None or df is None or df.empty:
-        st.warning("No academic results are available yet. Please check back later.")
+    
+    data = st.session_state.data
+    df = data["df"]
+    
+    # --- 3. FIND THE STUDENT BY ADMISSION NO (USERNAME) ---
+    admission_col = _find_admission_col(data)
+    
+    if admission_col:
+        student_matches = df[df[admission_col].astype(str).str.strip() == str(st.session_state.username).strip()]
+    else:
+        student_matches = df[df[data["name_col"]].astype(str).str.strip().str.lower() == str(st.session_state.student_name).strip().lower()]
+    
+    if student_matches.empty:
+        st.warning(f"🔍 No results found for Admission No: {st.session_state.username}.")
+        st.info("If you believe this is an error, please contact the school administration.")
         st.stop()
-
-    name_lower = df[name_col].astype(str).str.strip().str.lower()
-    hit = df[name_lower == linked_name.lower()]
-    if hit.empty:
-        st.warning(
-            "Your linked student name does not match any student in the current results. "
-            "Please contact the school administrator."
-        )
-        st.write(f"**Linked name on your account:** {linked_name}")
-        st.stop()
-
-    student = hit.iloc[0]
-    stream_size = len(df[df[stream_col] == student[stream_col]])
-
-    st.markdown(
-        f"""<div class="school-banner">
-        <div class="school-name">{student[name_col]}</div>
-        <div class="school-subtitle">Stream: {student[stream_col]} &nbsp; • &nbsp;
-        {data['analysis_term'].upper()} &nbsp; • &nbsp;
-        Academic Year {st.session_state.get('academic_year','')}</div>
-        </div>""",
-        unsafe_allow_html=True
-    )
-
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Average", f"{float(student[target]):.1f}%")
-    c2.metric("Grade", grade(float(student[target])))
-    c3.metric("School Rank", f"{int(student['overall_rank'])}/{len(df)}")
-    c4.metric("Stream Rank", f"{int(student['stream_rank'])}/{stream_size}")
-    c5.metric("Term Change", f"{float(student['term_change']):+.1f}%")
-
-    st.divider()
-    left, right = st.columns(2)
-    with left:
-        st.markdown("### 📈 Academic progression")
-        st.pyplot(progression_figure(student, data), use_container_width=True)
-    with right:
-        st.markdown("### 📚 Subject performance")
-        st.pyplot(subject_figure(student, data), use_container_width=True)
-
-    st.markdown("### 📅 Term-by-term performance")
-    term_rows = []
-    for term, avg_col in zip(data["target_terms"], data["avg_cols"]):
-        s = float(student[avg_col])
-        term_rows.append({"Term": term.upper(), "Average": s, "Grade": grade(s)})
-    st.dataframe(pd.DataFrame(term_rows).round(1), use_container_width=True, hide_index=True)
-
-    st.markdown("### 📊 Subject results")
-    sdf = df[df[stream_col] == student[stream_col]]
-    rows = []
+    
+    student = student_matches.iloc[0]
+    
+    # --- 4. DISPLAY RESULTS ---
+    st.subheader(f"📊 Academic Results: {student[data['name_col']]}")
+    st.caption(f"Admission No: {st.session_state.username} | Stream: {student[data['stream_col']]}")
+    
+    col1, col2, col3 = st.columns(3)
+    target = data["target_rank_col"]
+    
+    with col1:
+        st.metric("Overall Average", f"{float(student[target]):.1f}%")
+    with col2:
+        st.metric("Overall Rank", f"{int(student['overall_rank'])} / {len(df)}")
+    with col3:
+        st.metric("Stream Rank", f"{int(student['stream_rank'])} / {len(df[df[data['stream_col']] == student[data['stream_col']]])}")
+    
+    # Subject Table
+    st.markdown("### 📚 Subject Performance")
+    subject_data = []
     for subject in data["subject_cols"]:
-        s = float(student[subject])
-        mean = float(sdf[subject].mean())
-        rows.append({
+        score = float(student[subject])
+        subject_data.append({
             "Subject": clean_label(subject),
-            "Score": s,
-            "Grade": grade(s),
-            "Stream Mean": mean,
-            "Difference": s - mean,
+            "Score": f"{score:.1f}%",
+            "Grade": grade(score)
         })
-    st.dataframe(pd.DataFrame(rows).round(1), use_container_width=True, hide_index=True)
-
-    st.markdown("### 📄 Report card")
-    key = str(student[name_col])
-    class_comment = st.session_state.get("teacher_comments", {}).get(key, "")
-    pdf = generate_student_pdf(
-        student, data, st.session_state.school_name,
-        class_comment=class_comment,
-        report_date=st.session_state.get("report_issue_date", date.today())
-    )
-    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", str(student[name_col])).strip("_")
+    st.dataframe(pd.DataFrame(subject_data), use_container_width=True, hide_index=True)
+    
+    # PDF Download
+    st.markdown("---")
+    pdf = generate_student_pdf(student, data, st.session_state.get("school_name", "SCHOOL"))
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", str(student[data["name_col"]])).strip("_")
     st.download_button(
         "⬇️ Download My Report Card (PDF)",
         data=pdf.getvalue(),
@@ -4636,7 +4624,6 @@ if page == "My Dashboard":
         mime="application/pdf",
         use_container_width=True
     )
-
     st.stop()
 
 
