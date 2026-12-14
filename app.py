@@ -4635,7 +4635,7 @@ if page == "Dashboard":
     # --- CHECK IF THIS ADMIN IS ALSO A TEACHER ---
     try:
         admin_name = st.session_state.get("student_name", "")
-        tt_match = supabase.table("tt_teachers").select("id").eq("full_name", admin_name).execute().data
+        tt_match = supabase.table("tt_teachers").select("id").ilike("full_name", admin_name).execute().data
         is_also_teacher = len(tt_match) > 0
     except Exception:
         is_also_teacher = False
@@ -4963,7 +4963,7 @@ if page == "Dashboard":
         st.subheader("📅 My Live Timetable")
         try:
             teacher_name = st.session_state.get('student_name', '')
-            tt_teacher = supabase.table("tt_teachers").select("id").eq("full_name", teacher_name).execute().data
+    tt_teacher = supabase.table("tt_teachers").select("id").ilike("full_name", teacher_name).execute().data
             if tt_teacher:
                 teacher_id = tt_teacher[0]["id"]
                 my_slots = supabase.table("tt_generated").select("*").eq("teacher_id", teacher_id).execute().data or []
