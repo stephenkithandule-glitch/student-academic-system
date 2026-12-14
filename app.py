@@ -4627,24 +4627,13 @@ elif page == "My Dashboard":
     st.stop()
 
 
-# ============================================================
-# DASHBOARD (admin/teacher)
-# ============================================================
-
 if page == "Dashboard":
-        # --- CHECK IF THIS ADMIN IS ALSO A TEACHER ---
     try:
         admin_name = st.session_state.get("student_name", "")
         tt_match = supabase.table("tt_teachers").select("id").eq("full_name", admin_name).execute().data
         is_also_teacher = len(tt_match) > 0
     except Exception:
         is_also_teacher = False
-
-    if is_also_teacher:
-        st.info("👨‍🏫 **You are also assigned as a teacher.** Click below to switch to the Teacher Portal.")
-        if st.button("🔄 Switch to Teacher Portal", type="primary"):
-            st.session_state.user_role = "teacher"
-            st.rerun()
     # --- CALCULATE REAL STATS FROM LOADED DATA ---
     if st.session_state.data is not None:
         df = st.session_state.data["df"]
