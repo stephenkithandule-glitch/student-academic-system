@@ -766,7 +766,19 @@ def process_master_teacher_upload(uploaded_file):
         try:
             teacher_id = str(row.get("Teacher ID", "")).strip()
             full_name = str(row.get("Teacher Name", "")).strip()
-            subjects_raw = str(row.get("Subject", "")).strip() # e.g. "Maths, Physics"
+            subjects_raw = str(row.get("Subject", "")).strip()
+            
+            # --- NEW: read Role and Assigned Class ---
+            role_raw = str(row.get("Role", "subject_teacher")).strip().lower()
+            assigned_class = str(row.get("Assigned Class", "")).strip()
+            
+            # Normalize role: only class_teacher or subject_teacher allowed
+            if role_raw not in ["class_teacher", "subject_teacher"]:
+                role_raw = "subject_teacher"
+            
+            # If Assigned Class is "nan" or empty, set to None
+            if assigned_class.lower() in ["nan", "none", "n/a", ""]:
+                assigned_class = None
             
             if not full_name or full_name.lower() == "nan":
                 continue
@@ -781,7 +793,8 @@ def process_master_teacher_upload(uploaded_file):
                 "password": hashed_pw,
                 "role": "teacher",
                 "student_name": full_name,
-                "teacher_type": "subject_teacher" 
+                "teacher_type": role_raw,
+                "assigned_class": assigned_class if role_raw == "class_teacher" else None
             }, on_conflict="username").execute()
             
             # Save to tt_teachers table
@@ -9171,6 +9184,8 @@ For **every term**, the app expects 3 types of columns:
                     "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "", "SUBJECTS:", "Maths", "English", "", "ROOMS:", "Science Lab", "Computer Lab"],
                     "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", "", "", "", "", "", "", "", ""],
                     "Subject": ["Maths, Physics", "English", "", "", "", "", "", "", "", "", "", "", "Biology, Chemistry", "Computer Studies"],
+                    "Role": ["class_teacher", "subject_teacher", "", "", "", "", "", "", "", "", "", "", "", ""],
+                    "Assigned Class": ["Form 1 East", "", "", "", "", "", "", "", "", "", "", "", "", ""],
                     "Periods/Week": ["", "", "", "", "", "", "", "", "5", "4", "", "", "2", "1"]
                 }
                 
