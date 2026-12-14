@@ -4627,368 +4627,231 @@ elif page == "My Dashboard":
     st.stop()
 
 
+# ============================================================
+# DASHBOARD (admin / teacher)
+# ============================================================
+
 if page == "Dashboard":
+    # --- CHECK IF THIS ADMIN IS ALSO A TEACHER ---
     try:
         admin_name = st.session_state.get("student_name", "")
         tt_match = supabase.table("tt_teachers").select("id").eq("full_name", admin_name).execute().data
         is_also_teacher = len(tt_match) > 0
     except Exception:
         is_also_teacher = False
-    # --- CALCULATE REAL STATS FROM LOADED DATA ---
-    if st.session_state.data is not None:
-        df = st.session_state.data["df"]
-        target_avg = st.session_state.data["target_rank_col"]
-        stream_col = st.session_state.data["stream_col"]
-        
-        # Real Statistics
-        real_students = len(df)
-        real_mean = df[target_avg].mean()
-        
-        # Calculate the mean per form/stream for the bar chart
-        form_means = df.groupby(stream_col)[target_avg].mean().sort_index()
-        
-        # Get the trend for all terms
-        term_trends = []
-        for col in st.session_state.data["avg_cols"]:
-            term_trends.append(df[col].mean())
-            
-        # Fees (Still hardcoded for now, until we build the fee module)
-        fees_collected = "KSh 2,450,000" 
-        outstanding = "KSh 350,000"
-    else:
-        real_students = 0
-        real_mean = 0
-        form_means = pd.Series()
-        term_trends = []
-        fees_collected = "KSh 0"
-        outstanding = "KSh 0"
-    # ---------------------------------------------
 
-    # 1. The CSS Styles
-    st.markdown("""
-    <style>
-    .header-banner {
-        background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white;
-        display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;
-    }
-    .avatar-circle {
-        background: #3B82F6; width: 48px; height: 48px; border-radius: 50%;
-        display: flex; align-items: center; justify-content: center;
-        font-weight: bold; color: white; font-size: 18px;
-    }
-    .kpi-card {
-        padding: 20px; border-radius: 12px; color: white;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px;
-    }
-    .kpi-green  { background: #10B981; }
-    .kpi-red    { background: #EF4444; }
-    .kpi-blue   { background: #3B82F6; }
-    .kpi-purple { background: #8B5CF6; }
-    .kpi-value  { font-size: 26px; font-weight: bold; margin-top: 5px; }
-    .kpi-label  { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; }
-    .kpi-delta  { font-size: 12px; margin-top: 5px; }
-    </style>
-    """, unsafe_allow_html=True)
+    # ============================================================
+    # ADMIN / PRINCIPAL DASHBOARD
+    # ============================================================
+    if st.session_state.user_role != "teacher":
 
-    # 2. The Header Banner
-    st.markdown(f"""
-    <div class="header-banner">
-        <div>
-            <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
-            <div style="font-size:14px; opacity:0.8; margin-top:5px;">"Knowledge is Power"</div>
-        </div>
-        <div style="display:flex; align-items:center; gap:15px;">
-            <div style="text-align:right;">
-                <div style="font-weight:bold; font-size:14px;">Principal</div>
-                <div style="font-size:12px; opacity:0.8;">{st.session_state.get('username', 'Admin')}</div>
+        # --- Switch to Teacher button (if admin also teaches) ---
+        if is_also_teacher:
+            st.info("👨‍🏫 **You are also assigned as a teacher.** Click below to switch to the Teacher Portal.")
+            if st.button("🔄 Switch to Teacher Portal", type="primary"):
+                st.session_state.user_role = "teacher"
+                st.rerun()
+
+        # --- CALCULATE ADMIN STATS ---
+        if st.session_state.data is not None:
+            df = st.session_state.data["df"]
+            target_avg = st.session_state.data["target_rank_col"]
+            stream_col = st.session_state.data["stream_col"]
+
+            real_students = len(df)
+            real_mean = df[target_avg].mean()
+            form_means = df.groupby(stream_col)[target_avg].mean().sort_index()
+            term_trends = [df[col].mean() for col in st.session_state.data["avg_cols"]]
+
+            fees_collected = "KSh 2,450,000"
+            outstanding = "KSh 350,000"
+        else:
+            real_students = 0
+            real_mean = 0
+            form_means = pd.Series()
+            term_trends = []
+            fees_collected = "KSh 0"
+            outstanding = "KSh 0"
+
+        # --- ADMIN CSS ---
+        st.markdown("""
+        <style>
+        .header-banner { background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white; display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .avatar-circle { background: #3B82F6; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; color: white; font-size: 18px; }
+        .kpi-card { padding: 20px; border-radius: 12px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px; }
+        .kpi-green  { background: #10B981; }
+        .kpi-red    { background: #EF4444; }
+        .kpi-blue   { background: #3B82F6; }
+        .kpi-purple { background: #8B5CF6; }
+        .kpi-value  { font-size: 26px; font-weight: bold; margin-top: 5px; }
+        .kpi-label  { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; }
+        .kpi-delta  { font-size: 12px; margin-top: 5px; }
+        </style>
+        """, unsafe_allow_html=True)
+
+        # --- ADMIN HEADER ---
+        st.markdown(f"""
+        <div class="header-banner">
+            <div>
+                <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
+                <div style="font-size:14px; opacity:0.8; margin-top:5px;">"Knowledge is Power"</div>
             </div>
-            <div class="avatar-circle">JD</div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # 3. The KPI Cards
-                # 1. Teacher-Specific KPI Cards
-    col1, col2, col3, col4 = st.columns(4)
-    
-    with col1:
-        st.markdown("""
-        <div class="kpi-card kpi-green">
-            <div class="kpi-label">My Classes</div>
-            <div class="kpi-value">3</div>
-            <div class="kpi-delta">Form 1 East, Form 2 West, Form 3 South</div>
-        </div>
-        """, unsafe_allow_html=True)
-        
-    with col2:
-        st.markdown("""
-        <div class="kpi-card kpi-blue">
-            <div class="kpi-label">My Students</div>
-            <div class="kpi-value">120</div>
-            <div class="kpi-delta">Across my classes</div>
-        </div>
-        """, unsafe_allow_html=True)
-        
-    with col3:
-        st.markdown("""
-        <div class="kpi-card kpi-red">
-            <div class="kpi-label">Pending Marks</div>
-            <div class="kpi-value">2</div>
-            <div class="kpi-delta">Needs attention</div>
-        </div>
-        """, unsafe_allow_html=True)
-        
-    with col4:
-        st.markdown("""
-        <div class="kpi-card kpi-purple">
-            <div class="kpi-label">My Subject Mean</div>
-            <div class="kpi-value">72.4%</div>
-            <div class="kpi-delta">▲ Maths average</div>
+            <div style="display:flex; align-items:center; gap:15px;">
+                <div style="text-align:right;">
+                    <div style="font-weight:bold; font-size:14px;">Principal</div>
+                    <div style="font-size:12px; opacity:0.8;">{st.session_state.get('username', 'Admin')}</div>
+                </div>
+                <div class="avatar-circle">JD</div>
+            </div>
         </div>
         """, unsafe_allow_html=True)
 
-    # 2. Teacher-Specific Alerts
-    st.markdown("""
-    <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
-        <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ ACTION REQUIRED</div>
-        <div style="font-size: 14px;">🔴 You have 2 classes pending marks submission.</div>
-    </div>
-    """, unsafe_allow_html=True)
+        # --- ADMIN KPI CARDS ---
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.markdown(f"""
+            <div class="kpi-card kpi-green">
+                <div class="kpi-label">Fees Collected</div>
+                <div class="kpi-value">{fees_collected}</div>
+                <div class="kpi-delta">▲ 12% this term</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col2:
+            st.markdown(f"""
+            <div class="kpi-card kpi-red">
+                <div class="kpi-label">Outstanding</div>
+                <div class="kpi-value">{outstanding}</div>
+                <div class="kpi-delta">▼ 5% this term</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col3:
+            st.markdown(f"""
+            <div class="kpi-card kpi-blue">
+                <div class="kpi-label">Students</div>
+                <div class="kpi-value">{real_students}</div>
+                <div class="kpi-delta">▲ Active enrolled</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col4:
+            st.markdown(f"""
+            <div class="kpi-card kpi-purple">
+                <div class="kpi-label">School Mean</div>
+                <div class="kpi-value">{real_mean:.1f}%</div>
+                <div class="kpi-delta">▲ Term average</div>
+            </div>
+            """, unsafe_allow_html=True)
 
-    st.markdown("<br>", unsafe_allow_html=True)
+        st.markdown("<br>", unsafe_allow_html=True)
 
-    # 4. The Urgent Alerts Box
-    st.markdown("""
-    <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
-        <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ URGENT ALERTS</div>
-        <div style="font-size: 14px; margin-bottom: 5px;">🔴 3 teachers have pending marks</div>
-        <div style="font-size: 14px; margin-bottom: 5px;">🔴 5 students on Fee Sender</div>
-        <div style="font-size: 14px;">🔴 Matron budget 85% used</div>
-    </div>
-    """, unsafe_allow_html=True)
+        # --- ADMIN ALERTS ---
+        st.markdown("""
+        <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
+            <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ URGENT ALERTS</div>
+            <div style="font-size: 14px; margin-bottom: 5px;">🔴 3 teachers have pending marks</div>
+            <div style="font-size: 14px; margin-bottom: 5px;">🔴 5 students on Fee Sender</div>
+            <div style="font-size: 14px;">🔴 Matron budget 85% used</div>
+        </div>
+        """, unsafe_allow_html=True)
 
-    # 5. The Charts
-    import matplotlib.pyplot as plt
-    import numpy as np
-    
-    col_chart1, col_chart2 = st.columns(2)
+        # --- ADMIN CHARTS ---
+        import matplotlib.pyplot as plt
+        col_chart1, col_chart2 = st.columns(2)
 
-    with col_chart1:
-        st.markdown("#### 📈 School Mean Trend")
-        fig1, ax1 = plt.subplots(figsize=(5, 3))
-        
-        if term_trends:
-            ax1.plot(range(len(term_trends)), term_trends, color="#14B8A6", linewidth=3, marker="o")
-            ax1.set_xticks(range(len(term_trends)))
-            ax1.set_xticklabels([t.upper() for t in st.session_state.data["target_terms"]])
-        else:
-            ax1.plot([0], [0], color="#14B8A6")
-            
-        ax1.set_ylim(0, 100)
-        ax1.grid(axis="y", alpha=0.3)
-        fig1.patch.set_alpha(0.0)
-        ax1.patch.set_alpha(0.0)
-        ax1.spines['bottom'].set_color('gray')
-        ax1.spines['left'].set_color('gray')
-        ax1.tick_params(axis='x', colors='gray')
-        ax1.tick_params(axis='y', colors='gray')
-        st.pyplot(fig1)
-
-    with col_chart2:
-        st.markdown("#### 📊 Mean by Form")
-        fig2, ax2 = plt.subplots(figsize=(5, 3))
-        
-        if not form_means.empty:
-            ax2.bar(form_means.index, form_means.values, color="#F59E0B")
-        else:
-            ax2.bar(["No Data"], [0], color="#F59E0B")
-            
-        ax2.set_ylim(0, 100)
-        ax2.grid(axis="y", alpha=0.3)
-        fig2.patch.set_alpha(0.0)
-        ax2.patch.set_alpha(0.0)
-        ax2.spines['bottom'].set_color('gray')
-        ax2.spines['left'].set_color('gray')
-        ax2.tick_params(axis='x', colors='gray')
-        ax2.tick_params(axis='y', colors='gray')
-        st.pyplot(fig2)
-        
-    st.markdown("<br><br>", unsafe_allow_html=True)
-
-    
-    # ... (Teacher Header, KPI Cards, Charts) ...
-
-        # 6. Quick Actions
-    st.markdown("#### ⚡ Quick Actions")
-    qa1, qa2, qa3, qa4 = st.columns(4)
-    
-    # --- ADD THIS BLOCK BACK IN ---
-    btn_style = """
-    <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
-        <div style="font-size: 24px;">{}</div>
-        <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
-    </div>
-    """
-    # ------------------------------
-    
-    with qa1: st.markdown(btn_style.format("#3B82F6", "📝", "Enter Marks"), unsafe_allow_html=True)
-    with qa2: st.markdown(btn_style.format("#10B981", "📋", "View Class List"), unsafe_allow_html=True)
-    with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View Analytics"), unsafe_allow_html=True)
-    with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Post Assignment"), unsafe_allow_html=True)
-
-    # ============================================================
-    # LIVE TEACHER TIMETABLE (PASTE HERE)
-    # ============================================================
-    st.markdown("---")
-    st.subheader("📅 My Live Timetable")
-    
-    try:
-        teacher_name = st.session_state.get('student_name', '')
-        tt_teacher = supabase.table("tt_teachers").select("id").eq("full_name", teacher_name).execute().data
-        
-        if tt_teacher:
-            teacher_id = tt_teacher[0]["id"]
-            my_slots = supabase.table("tt_generated").select("*").eq("teacher_id", teacher_id).execute().data or []
-            
-            if my_slots:
-                import pandas as pd
-                periods = sorted(list(set([s["period_no"] for s in my_slots])))
-                days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
-                
-                grid_data = []
-                for p in periods:
-                    row = {"Period": p}
-                    for d in days:
-                        slot = next((s for s in my_slots if s["period_no"] == p and s["day_of_week"] == d), None)
-                        if slot:
-                            row[d] = f"{slot['subject_name']} ({slot['class_name']})"
-                        else:
-                            row[d] = "—"
-                    grid_data.append(row)
-                
-                df_grid = pd.DataFrame(grid_data)
-                st.dataframe(df_grid, use_container_width=True, hide_index=True)
-                
-                # --- PDF DOWNLOAD BUTTON ---
-                import io
-                from reportlab.lib.pagesizes import A4
-                from reportlab.lib import colors
-                from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-                from reportlab.lib.units import mm
-                from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-                
-                def create_teacher_pdf(df, teacher_name, school_name):
-                    buf = io.BytesIO()
-                    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=15*mm, bottomMargin=15*mm)
-                    
-                    styles = getSampleStyleSheet()
-                    title_style = ParagraphStyle("Title", parent=styles["Title"], fontSize=16, alignment=1)
-                    meta_style = ParagraphStyle("Meta", parent=styles["Normal"], fontSize=10, alignment=1)
-                    
-                    story = []
-                    story.append(Paragraph(f"<b>{school_name}</b>", title_style))
-                    story.append(Paragraph("TEACHER TIMETABLE", meta_style))
-                    story.append(Paragraph(f"Teacher: {teacher_name}", meta_style))
-                    story.append(Spacer(1, 10))
-                    
-                    table_data = [["Period"] + ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]]
-                    for _, row in df.iterrows():
-                        table_data.append([
-                            str(row["Period"]),
-                            str(row["Monday"]),
-                            str(row["Tuesday"]),
-                            str(row["Wednesday"]),
-                            str(row["Thursday"]),
-                            str(row["Friday"])
-                        ])
-                    
-                    t = Table(table_data, colWidths=[20*mm, 32*mm, 32*mm, 32*mm, 32*mm, 32*mm])
-                    t.setStyle(TableStyle([
-                        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
-                        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                        ('FONTSIZE', (0, 0), (-1, -1), 7),
-                        ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
-                        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor("#f0f0f0")])
-                    ]))
-                    
-                    story.append(t)
-                    doc.build(story)
-                    buf.seek(0)
-                    return buf
-                
-                pdf_buffer = create_teacher_pdf(df_grid, teacher_name, st.session_state.get("school_name", "SCHOOL"))
-                
-                st.download_button(
-                    label="📥 Download My Timetable (PDF)",
-                    data=pdf_buffer.getvalue(),
-                    file_name=f"{teacher_name}_Timetable.pdf",
-                    mime="application/pdf",
-                    use_container_width=True
-                )
+        with col_chart1:
+            st.markdown("#### 📈 School Mean Trend")
+            fig1, ax1 = plt.subplots(figsize=(5, 3))
+            if term_trends:
+                ax1.plot(range(len(term_trends)), term_trends, color="#14B8A6", linewidth=3, marker="o")
+                ax1.set_xticks(range(len(term_trends)))
+                ax1.set_xticklabels([t.upper() for t in st.session_state.data["target_terms"]])
             else:
-                st.info("No timetable generated yet.")
-        else:
-            st.warning("Your teacher profile is not linked.")
-    except Exception as e:
-        st.error(f"Could not load timetable: {e}")
+                ax1.plot([0], [0], color="#14B8A6")
+            ax1.set_ylim(0, 100)
+            ax1.grid(axis="y", alpha=0.3)
+            fig1.patch.set_alpha(0.0)
+            ax1.patch.set_alpha(0.0)
+            st.pyplot(fig1)
 
-    # 7. Recent Activity Feed
-    st.markdown("#### 🕐 Recent Activity")
-    st.markdown("""
-    <div style="background-color: #F3F4F6; padding: 15px; border-radius: 8px; font-size: 14px; color: #1F2937;">
-        <div style="margin-bottom: 8px;">✅ <b>10:45 AM</b> — Clerk recorded KSh 45,000 (M-Pesa, Student #1023)</div>
-        <div style="margin-bottom: 8px;">✅ <b>10:30 AM</b> — Teacher submitted Form 2 West Maths marks</div>
-        <div>✅ <b>09:15 AM</b> — Matron recorded KSh 12,000 (Maize purchase)</div>
-    </div>
-    """, unsafe_allow_html=True)
+        with col_chart2:
+            st.markdown("#### 📊 Mean by Form")
+            fig2, ax2 = plt.subplots(figsize=(5, 3))
+            if not form_means.empty:
+                ax2.bar(form_means.index, form_means.values, color="#F59E0B")
+            else:
+                ax2.bar(["No Data"], [0], color="#F59E0B")
+            ax2.set_ylim(0, 100)
+            ax2.grid(axis="y", alpha=0.3)
+            fig2.patch.set_alpha(0.0)
+            ax2.patch.set_alpha(0.0)
+            st.pyplot(fig2)
 
-    # STOP THE OLD DASHBOARD
-            # --- RELEASE RESULTS BUTTON (SELF-HEALING) ---
-    st.markdown("---")
-    st.subheader("🔓 Results Release Control")
-    
-    try:
-        current_setting = supabase.table("school_settings").select("results_released").eq("id", 1).execute().data
-        if not current_setting:
-            # Row does not exist. Create it automatically.
-            supabase.table("school_settings").insert({
-                "id": 1,
-                "school_name": st.session_state.get("school_name", "EXCELLENCE SECONDARY SCHOOL"),
-                "results_released": False
-            }).execute()
+        st.markdown("<br><br>", unsafe_allow_html=True)
+
+        # --- ADMIN QUICK ACTIONS ---
+        st.markdown("#### ⚡ Quick Actions")
+        qa1, qa2, qa3, qa4, qa5, qa6 = st.columns(6)
+        btn_style = """
+        <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
+            <div style="font-size: 24px;">{}</div>
+            <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
+        </div>
+        """
+        with qa1: st.markdown(btn_style.format("#3B82F6", "📄", "Print Reports"), unsafe_allow_html=True)
+        with qa2: st.markdown(btn_style.format("#10B981", "🏆", "Merit List"), unsafe_allow_html=True)
+        with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View P&L"), unsafe_allow_html=True)
+        with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Notify"), unsafe_allow_html=True)
+        with qa5: st.markdown(btn_style.format("#14B8A6", "✅", "Approve Marks"), unsafe_allow_html=True)
+        with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
+
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        # --- RECENT ACTIVITY ---
+        st.markdown("#### 🕐 Recent Activity")
+        st.markdown("""
+        <div style="background-color: #F3F4F6; padding: 15px; border-radius: 8px; font-size: 14px; color: #1F2937;">
+            <div style="margin-bottom: 8px;">✅ <b>10:45 AM</b> — Clerk recorded KSh 45,000 (M-Pesa, Student #1023)</div>
+            <div style="margin-bottom: 8px;">✅ <b>10:30 AM</b> — Teacher submitted Form 2 West Maths marks</div>
+            <div>✅ <b>09:15 AM</b> — Matron recorded KSh 12,000 (Maize purchase)</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # --- RESULTS RELEASE CONTROL (Admin only) ---
+        st.markdown("---")
+        st.subheader("🔓 Results Release Control")
+        try:
+            current_setting = supabase.table("school_settings").select("results_released").eq("id", 1).execute().data
+            if not current_setting:
+                supabase.table("school_settings").insert({
+                    "id": 1,
+                    "school_name": st.session_state.get("school_name", "EXCELLENCE SECONDARY SCHOOL"),
+                    "results_released": False
+                }).execute()
+                is_released = False
+            else:
+                is_released = current_setting[0]["results_released"]
+        except Exception as e:
+            st.error(f"Settings table error: {e}")
             is_released = False
-        else:
-            is_released = current_setting[0]["results_released"]
-    except Exception as e:
-        st.error(f"Settings table error: {e}")
-        is_released = False
-    
-    if is_released:
-        st.success("✅ Results are currently VISIBLE to Students and Parents.")
-        if st.button("🔒 Hide Results Again"):
-            try:
+
+        if is_released:
+            st.success("✅ Results are currently VISIBLE to Students and Parents.")
+            if st.button("🔒 Hide Results Again"):
                 supabase.table("school_settings").update({"results_released": False}).eq("id", 1).execute()
-                st.success("Results hidden.")
                 st.rerun()
-            except Exception as e:
-                st.error(f"Failed to hide: {e}")
-    else:
-        st.warning("⚠️ Results are currently HIDDEN from Students and Parents.")
-        if st.button("🔓 Release Results to Students & Parents", type="primary"):
-            try:
+        else:
+            st.warning("⚠️ Results are currently HIDDEN from Students and Parents.")
+            if st.button("🔓 Release Results to Students & Parents", type="primary"):
                 supabase.table("school_settings").update({"results_released": True}).eq("id", 1).execute()
-                st.success("✅ Results released!")
                 st.rerun()
-            except Exception as e:
-                st.error(f"Failed to release: {e}")
-                st.stop()
-                    # ============================================================
+
+        st.stop()
+
+    # ============================================================
     # TEACHER DASHBOARD
     # ============================================================
     if st.session_state.user_role == "teacher":
-        # --- CHECK IF THIS TEACHER IS ALSO AN ADMIN ---
+
+        # --- CHECK IF TEACHER IS ALSO ADMIN ---
         try:
             user_record = supabase.table("users").select("role").eq("username", st.session_state.username).execute().data
             is_also_admin = user_record[0]["role"] == "admin" if user_record else False
@@ -5001,18 +4864,23 @@ if page == "Dashboard":
                 st.session_state.user_role = "admin"
                 st.rerun()
 
-        # 1. CSS
+        # --- TEACHER CSS ---
         st.markdown("""
         <style>
         .header-banner { background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white; display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
         .avatar-circle { background: #3B82F6; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; color: white; font-size: 18px; }
         .kpi-card { padding: 20px; border-radius: 12px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px; }
-        .kpi-green { background: #10B981; } .kpi-red { background: #EF4444; } .kpi-blue { background: #3B82F6; } .kpi-purple { background: #8B5CF6; }
-        .kpi-value { font-size: 26px; font-weight: bold; margin-top: 5px; } .kpi-label { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; } .kpi-delta { font-size: 12px; margin-top: 5px; }
+        .kpi-green  { background: #10B981; }
+        .kpi-red    { background: #EF4444; }
+        .kpi-blue   { background: #3B82F6; }
+        .kpi-purple { background: #8B5CF6; }
+        .kpi-value  { font-size: 26px; font-weight: bold; margin-top: 5px; }
+        .kpi-label  { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; }
+        .kpi-delta  { font-size: 12px; margin-top: 5px; }
         </style>
         """, unsafe_allow_html=True)
 
-        # 2. Header
+        # --- TEACHER HEADER ---
         st.markdown(f"""
         <div class="header-banner">
             <div>
@@ -5029,7 +4897,7 @@ if page == "Dashboard":
         </div>
         """, unsafe_allow_html=True)
 
-        # 3. KPI Cards
+        # --- TEACHER KPI CARDS ---
         col1, col2, col3, col4 = st.columns(4)
         with col1:
             st.markdown("""
@@ -5064,13 +4932,62 @@ if page == "Dashboard":
             </div>
             """, unsafe_allow_html=True)
 
-        # 4. Teacher Alerts
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        # --- TEACHER ALERTS ---
         st.markdown("""
         <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
             <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ ACTION REQUIRED</div>
             <div style="font-size: 14px;">🔴 You have 2 classes pending marks submission.</div>
         </div>
         """, unsafe_allow_html=True)
+
+        # --- TEACHER QUICK ACTIONS ---
+        st.markdown("#### ⚡ Quick Actions")
+        qa1, qa2, qa3, qa4 = st.columns(4)
+        btn_style = """
+        <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
+            <div style="font-size: 24px;">{}</div>
+            <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
+        </div>
+        """
+        with qa1: st.markdown(btn_style.format("#3B82F6", "📝", "Enter Marks"), unsafe_allow_html=True)
+        with qa2: st.markdown(btn_style.format("#10B981", "📋", "View Class List"), unsafe_allow_html=True)
+        with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View Analytics"), unsafe_allow_html=True)
+        with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Post Assignment"), unsafe_allow_html=True)
+
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        # --- TEACHER LIVE TIMETABLE ---
+        st.markdown("---")
+        st.subheader("📅 My Live Timetable")
+        try:
+            teacher_name = st.session_state.get('student_name', '')
+            tt_teacher = supabase.table("tt_teachers").select("id").eq("full_name", teacher_name).execute().data
+            if tt_teacher:
+                teacher_id = tt_teacher[0]["id"]
+                my_slots = supabase.table("tt_generated").select("*").eq("teacher_id", teacher_id).execute().data or []
+                if my_slots:
+                    periods = sorted(list(set([s["period_no"] for s in my_slots])))
+                    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+                    grid_data = []
+                    for p in periods:
+                        row = {"Period": p}
+                        for d in days:
+                            slot = next((s for s in my_slots if s["period_no"] == p and s["day_of_week"] == d), None)
+                            if slot:
+                                row[d] = f"{slot['subject_name']} ({slot['class_name']})"
+                            else:
+                                row[d] = "—"
+                        grid_data.append(row)
+                    df_grid = pd.DataFrame(grid_data)
+                    st.dataframe(df_grid, use_container_width=True, hide_index=True)
+                else:
+                    st.info("No timetable has been generated for you yet.")
+            else:
+                st.warning("Your teacher profile is not linked to the timetable engine yet.")
+        except Exception as e:
+            st.error(f"Could not load timetable: {e}")
 
         st.stop()
 
