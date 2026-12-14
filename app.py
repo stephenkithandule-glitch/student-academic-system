@@ -5312,6 +5312,97 @@ elif page == "Student Records":
 # ============================================================
 
 elif page == "Academic Results":
+    if st.session_state.data is None:
+        st.warning("Please upload and load data first.")
+        st.stop()
+
+    # --- CHECK TEACHER ROLE ---
+    is_class_teacher = False
+    assigned_class = None
+    my_subjects = []
+
+    if st.session_state.user_role == "teacher":
+        try:
+            user_rec = supabase.table("users").select("teacher_type, assigned_class, student_name").eq("username", st.session_state.username).execute().data
+            if user_rec:
+                is_class_teacher = user_rec[0].get("teacher_type") == "class_teacher"
+                assigned_class = user_rec[0].get("assigned_class")
+        except Exception:
+            pass
+
+        # Get subjects the teacher teaches from tt_teachers
+        try:
+            tt_t = supabase.table("tt_teachers").select("subjects_taught").eq("full_name", st.session_state.get("student_name", "")).execute().data
+            if tt_t and tt_t[0].get("subjects_taught"):
+                my_subjects = [s.strip() for s in tt_t[0]["subjects_taught"].split(",") if s.strip()]
+        except Exception:
+            pass
+
+    data = st.session_state.data
+    df = data["df"]
+
+    # --- CLASS TEACHER: READ-ONLY REVIEW ---
+    if is_class_teacher and assigned_class:
+        st.subheader(f"📊 Class Review — {assigned_class}")
+        st.info("You are a Class Teacher. You can view all subjects for your class but cannot edit marks.")
+
+        class_df = df[df[data["stream_col"]].astype(str).str.lower() == str(assigned_class).lower()]
+        if class_df.empty:
+            st.warning(f"No students found in {assigned_class}.")
+            st.stop()
+
+        display_cols = [data["name_col"]] + data["subject_cols"]
+        st.dataframe(class_df[display_cols], use_container_width=True, hide_index=True)
+        st.stop()
+
+    # --- SUBJECT TEACHER: EDITABLE MARK ENTRY ---
+    st.subheader("📝 Enter Marks")
+    st.caption("Select a class and subject, enter marks, then submit for approval.")
+
+    # Classes this teacher teaches
+    try:
+        assignments = supabase.table("tt_class_teacher").select("class_name, subject_name").eq("teacher_id", None).execute().data or []
+    except Exception:
+        assignments = []
+
+    # For now, allow the teacher to pick from the classes in the data
+    classes = sorted(df[data["stream_col"]].astype(str).unique().tolist())
+    selected_class = st.selectbox("Select Class", classes)
+
+    subject_options = my_subjects if my_subjects else [clean_label(s) for s in data["subject_cols"]]
+    selected_subject = st.selectbox("Select Subject", subject_options)
+
+    class_df = df[df[data["stream_col"]].astype(str) == selected_class]
+    if class_df.empty:
+        st.warning("No students in this class.")
+        st.stop()
+
+    # Find the subject column
+    subject_col = None
+    for c in data["subject_cols"]:
+        if clean_label(c).lower() == selected_subject.lower():
+            subject_col = c
+            break
+
+    if subject_col is None:
+        st.warning(f"Subject '{selected_subject}' not found in the results data.")
+        st.stop()
+
+    st.markdown(f"**{selected_subject} — {selected_class}**")
+    marks_input = {}
+    for _, srow in class_df.iterrows():
+        student_name = str(srow[data["name_col"]])
+        adm = str(srow[data["admission_col"]]) if "admission_col" in data else student_name
+        current = float(srow[subject_col]) if pd.notna(srow[subject_col]) else 0.0
+        marks_input[adm] = st.number_input(
+            f"{student_name} ({adm})",
+            min_value=0.0, max_value=100.0,
+            value=current, step=1.0,
+            key=f"mark_{adm}_{selected_subject}"
+        )
+
+    if st.button("💾 Save Draft"):
+        st.success("Draft saved (placeholder — will write to marks table next).")
     st.subheader("📝 Academic Results Entry & Editing")
     st.caption("Enter or correct subject marks. Changes are saved to the cloud.")
 
