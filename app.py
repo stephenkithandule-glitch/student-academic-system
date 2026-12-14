@@ -4956,6 +4956,26 @@ if page == "Dashboard":
     """, unsafe_allow_html=True)
 
     # STOP THE OLD DASHBOARD
+        # --- RELEASE RESULTS BUTTON ---
+    st.markdown("---")
+    st.subheader("🔓 Results Release Control")
+    
+    try:
+        current_setting = supabase.table("school_settings").select("results_released").eq("id", 1).execute().data
+        is_released = current_setting[0]["results_released"] if current_setting else False
+    except Exception:
+        is_released = False
+    
+    if is_released:
+        st.success("✅ Results are currently VISIBLE to Students and Parents.")
+        if st.button("🔒 Hide Results Again"):
+            supabase.table("school_settings").update({"results_released": False}).eq("id", 1).execute()
+            st.rerun()
+    else:
+        st.warning("⚠️ Results are currently HIDDEN from Students and Parents.")
+        if st.button("🔓 Release Results to Students & Parents", type="primary"):
+            supabase.table("school_settings").update({"results_released": True}).eq("id", 1).execute()
+            st.rerun()
     st.stop()
 
     # --- YOUR OLD DASHBOARD CODE CONTINUES BELOW THIS LINE (IF YOU TURN THE TOGGLE OFF) ---
