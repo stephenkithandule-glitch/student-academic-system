@@ -4632,6 +4632,19 @@ elif page == "My Dashboard":
 # ============================================================
 
 if page == "Dashboard":
+        # --- CHECK IF THIS ADMIN IS ALSO A TEACHER ---
+    try:
+        admin_name = st.session_state.get("student_name", "")
+        tt_match = supabase.table("tt_teachers").select("id").eq("full_name", admin_name).execute().data
+        is_also_teacher = len(tt_match) > 0
+    except Exception:
+        is_also_teacher = False
+
+    if is_also_teacher:
+        st.info("👨‍🏫 **You are also assigned as a teacher.** Click below to switch to the Teacher Portal.")
+        if st.button("🔄 Switch to Teacher Portal", type="primary"):
+            st.session_state.user_role = "teacher"
+            st.rerun()
     # --- CALCULATE REAL STATS FROM LOADED DATA ---
     if st.session_state.data is not None:
         df = st.session_state.data["df"]
@@ -4943,73 +4956,134 @@ if page == "Dashboard":
     """, unsafe_allow_html=True)
 
     # STOP THE OLD DASHBOARD
-        # --- RELEASE RESULTS BUTTON ---
+            # --- RELEASE RESULTS BUTTON (SELF-HEALING) ---
     st.markdown("---")
     st.subheader("🔓 Results Release Control")
     
     try:
         current_setting = supabase.table("school_settings").select("results_released").eq("id", 1).execute().data
-        is_released = current_setting[0]["results_released"] if current_setting else False
-    except Exception:
+        if not current_setting:
+            # Row does not exist. Create it automatically.
+            supabase.table("school_settings").insert({
+                "id": 1,
+                "school_name": st.session_state.get("school_name", "EXCELLENCE SECONDARY SCHOOL"),
+                "results_released": False
+            }).execute()
+            is_released = False
+        else:
+            is_released = current_setting[0]["results_released"]
+    except Exception as e:
+        st.error(f"Settings table error: {e}")
         is_released = False
     
     if is_released:
         st.success("✅ Results are currently VISIBLE to Students and Parents.")
         if st.button("🔒 Hide Results Again"):
-            supabase.table("school_settings").update({"results_released": False}).eq("id", 1).execute()
-            st.rerun()
+            try:
+                supabase.table("school_settings").update({"results_released": False}).eq("id", 1).execute()
+                st.success("Results hidden.")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Failed to hide: {e}")
     else:
         st.warning("⚠️ Results are currently HIDDEN from Students and Parents.")
         if st.button("🔓 Release Results to Students & Parents", type="primary"):
-            supabase.table("school_settings").update({"results_released": True}).eq("id", 1).execute()
-            st.rerun()
-    st.stop()
+            try:
+                supabase.table("school_settings").update({"results_released": True}).eq("id", 1).execute()
+                st.success("✅ Results released!")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Failed to release: {e}")
+                st.stop()
+                    # ============================================================
+    # TEACHER DASHBOARD
+    # ============================================================
+    if st.session_state.user_role == "teacher":
+        # --- CHECK IF THIS TEACHER IS ALSO AN ADMIN ---
+        try:
+            user_record = supabase.table("users").select("role").eq("username", st.session_state.username).execute().data
+            is_also_admin = user_record[0]["role"] == "admin" if user_record else False
+        except Exception:
+            is_also_admin = False
 
-    # --- YOUR OLD DASHBOARD CODE CONTINUES BELOW THIS LINE (IF YOU TURN THE TOGGLE OFF) ---
+        if is_also_admin:
+            st.info("👑 **You are an Admin.** Click below to return to the Principal Dashboard.")
+            if st.button("🔄 Switch to Principal Dashboard", type="primary"):
+                st.session_state.user_role = "admin"
+                st.rerun()
 
-    # --- YOUR OLD DASHBOARD CODE CONTINUES HERE ---
-    # (The code that says stats = school_statistics(data) goes here)
+        # 1. CSS
+        st.markdown("""
+        <style>
+        .header-banner { background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white; display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .avatar-circle { background: #3B82F6; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; color: white; font-size: 18px; }
+        .kpi-card { padding: 20px; border-radius: 12px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px; }
+        .kpi-green { background: #10B981; } .kpi-red { background: #EF4444; } .kpi-blue { background: #3B82F6; } .kpi-purple { background: #8B5CF6; }
+        .kpi-value { font-size: 26px; font-weight: bold; margin-top: 5px; } .kpi-label { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; } .kpi-delta { font-size: 12px; margin-top: 5px; }
+        </style>
+        """, unsafe_allow_html=True)
 
-    # --- YOUR OLD DASHBOARD CONTINUES DOWN HERE ---
-    stats = school_statistics(data)
-    c1, c2, c3, c4, c5 = st.columns(5)
-    stats = school_statistics(data)
+        # 2. Header
+        st.markdown(f"""
+        <div class="header-banner">
+            <div>
+                <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
+                <div style="font-size:14px; opacity:0.8; margin-top:5px;">Teacher Portal</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:15px;">
+                <div style="text-align:right;">
+                    <div style="font-weight:bold; font-size:14px;">{st.session_state.get('student_name', 'Teacher')}</div>
+                    <div style="font-size:12px; opacity:0.8;">Teacher</div>
+                </div>
+                <div class="avatar-circle">TK</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
 
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Students", stats["students"])
-    c2.metric("Streams", stats["streams"])
-    c3.metric("School Mean", f"{stats['mean']:.1f}%")
-    c4.metric("Highest", f"{stats['highest']:.1f}%")
-    c5.metric("Pass Rate", f"{stats['pass_rate']:.1f}%")
+        # 3. KPI Cards
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.markdown("""
+            <div class="kpi-card kpi-green">
+                <div class="kpi-label">My Classes</div>
+                <div class="kpi-value">3</div>
+                <div class="kpi-delta">Form 1 East, Form 2 West, Form 3 South</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col2:
+            st.markdown("""
+            <div class="kpi-card kpi-blue">
+                <div class="kpi-label">My Students</div>
+                <div class="kpi-value">120</div>
+                <div class="kpi-delta">Across my classes</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col3:
+            st.markdown("""
+            <div class="kpi-card kpi-red">
+                <div class="kpi-label">Pending Marks</div>
+                <div class="kpi-value">2</div>
+                <div class="kpi-delta">Needs attention</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col4:
+            st.markdown("""
+            <div class="kpi-card kpi-purple">
+                <div class="kpi-label">My Subject Mean</div>
+                <div class="kpi-value">72.4%</div>
+                <div class="kpi-delta">▲ Maths average</div>
+            </div>
+            """, unsafe_allow_html=True)
 
-    st.divider()
-    left, right = st.columns(2)
+        # 4. Teacher Alerts
+        st.markdown("""
+        <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
+            <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ ACTION REQUIRED</div>
+            <div style="font-size: 14px;">🔴 You have 2 classes pending marks submission.</div>
+        </div>
+        """, unsafe_allow_html=True)
 
-    with left:
-        st.subheader("School performance trend")
-        term_means = [df[c].mean() for c in data["avg_cols"]]
-        trend = pd.DataFrame({
-            "Term": [x.upper() for x in data["target_terms"]],
-            "Average": term_means
-        }).set_index("Term")
-        st.line_chart(trend)
-
-    with right:
-        st.subheader("Student performance bands")
-        bands = pd.cut(
-            df[target],
-            bins=[0, 39.99, 49.99, 59.99, 69.99, 79.99, 100],
-            labels=["0–39", "40–49", "50–59", "60–69", "70–79", "80–100"]
-        ).value_counts().sort_index()
-        st.bar_chart(bands)
-
-    st.subheader("Top 10 students")
-    top = df.sort_values("overall_rank").head(10)
-    top_view = top[[name_col, stream_col, "overall_rank", "stream_rank", target, "term_change"]].copy()
-    top_view.columns = ["Student", "Stream", "School Rank", "Stream Rank", "Final Average", "Change"]
-    top_view["Grade"] = top_view["Final Average"].apply(grade)
-    st.dataframe(top_view.round(1), use_container_width=True, hide_index=True)
-
+        st.stop()
 
 # ============================================================
 # STUDENTS
