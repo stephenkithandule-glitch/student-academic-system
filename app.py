@@ -5363,14 +5363,14 @@ elif page == "Academic Results":
 
     if is_class_teacher and assigned_class:
         
-    st.subheader(f"📊 Class Review — {assigned_class}")
-    st.info("You are a Class Teacher. You can view all subjects for your class but cannot edit marks.")
-    
-    try:
-        students_in_class = supabase.table("students").select("username").eq("class_name", assigned_class).execute().data or []
-        allowed = [str(s["username"]) for s in students_in_class]
-    except Exception:
-        allowed = []
+        st.subheader(f"📊 Class Review — {assigned_class}")
+        st.info("You are a Class Teacher. You can view all subjects for your class but cannot edit marks.")
+        
+        try:
+            students_in_class = supabase.table("students").select("username").eq("class_name", assigned_class).execute().data or []
+            allowed = [str(s["username"]) for s in students_in_class]
+        except Exception:
+            allowed = []
     
     if allowed and "admission_col" in data:
         class_df = df[df[data["admission_col"]].astype(str).isin(allowed)]
