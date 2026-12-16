@@ -5375,26 +5375,21 @@ elif page == "Academic Results":
     subject_options = my_subjects if my_subjects else [clean_label(s) for s in data["subject_cols"]]
     selected_subject = st.selectbox("Select Subject", subject_options)
 
-    # Match students by class from the students table (not the short stream code)
-try:
-    class_students = supabase.table("students").select("username, student_full_name").execute().data or []
-except Exception:
-    class_students = []
+        # Get students belonging to the selected class from students table
+    try:
+        students_in_class = supabase.table("students").select("username, student_full_name").eq("class_name", selected_class).execute().data or []
+        allowed_usernames = [str(s["username"]) for s in students_in_class]
+    except Exception:
+        allowed_usernames = []
 
-# Also try matching the results data by admission number
-if "admission_col" in data:
-    admitted = df[data["admission_col"]].astype(str).tolist()
-    # find students whose username is in the results data
-    matched = [s for s in class_students if str(s["username"]) in admitted]
-    if matched:
-        names = [s["student_full_name"] for s in matched]
-        class_df = df[df[data["name_col"]].astype(str).isin(names)]
+    if allowed_usernames and "admission_col" in data:
+        class_df = df[df[data["admission_col"]].astype(str).isin(allowed_usernames)]
     else:
+        # Fallback: match by stream code if class_name not set
         class_df = df[df[data["stream_col"]].astype(str) == selected_class]
-else:
-    class_df = df[df[data["stream_col"]].astype(str) == selected_class]
+
     if class_df.empty:
-        st.warning("No students in this class.")
+        st.warning(f"No students found in {selected_class}.")
         st.stop()
 
     subject_col = None
