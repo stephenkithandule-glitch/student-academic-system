@@ -2961,65 +2961,341 @@ def clean_label(value):
     value = value.strip("_- ").replace("_", " ").replace("-", " ")
     return value.title() if value else str(value).upper()
 
-def detect_terms_from_columns(columns):
-    """Scan columns and return a sorted list of unique terms like ['y1t1','y1t2','y2t3','y3t1',...]."""
-    pattern = re.compile(r"^([yf]\d+t\d+)")
-    found = set()
-    for col in columns:
-        col_lower = str(col).lower().strip()
-        match = pattern.match(col_lower)
-        if match:
-            found.add(match.group(1))
 
-    def sort_key(t):
-        m = re.match(r"[yf](\d+)t(\d+)", t)
-        if m:
-            return (int(m.group(1)), int(m.group(2)))
-        return (0, 0)
+# ============================================================
+# CORRECTED DATA PREPARATION
+# Supports:
+# f1t1_avg, f1t2_avg, f1t3_avg
+# y1t1avg, y1t2avg, y1t3avg
+#
+# Excludes:
+# totals, annual totals, and duplicated average headers.
+# ============================================================
+
+def detect_terms_from_columns(columns):
+    """
+    Detect genuine term-average columns.
+
+    Examples:
+        f1t1_avg  -> y1t1
+        f1t2_avg  -> y1t2
+        y1t1avg   -> y1t1
+
+    Does not mistake y1t1+t2+t3 for a term average.
+    Does not accept duplicated headers such as f2t1_avg.1.
+    """
+
+    found = set()
+
+    pattern = re.compile(
+        r"^(?:f|y)(\d+)t(\d+)_?avg$",
+        re.IGNORECASE
+    )
+
+    for col in columns:
+        col_name = str(col).strip().lower()
+
+        match = pattern.fullmatch(col_name)
+
+        if match:
+            year = int(match.group(1))
+            term = int(match.group(2))
+
+            canonical_term = f"y{year}t{term}"
+            found.add(canonical_term)
+
+    def sort_key(value):
+        match = re.match(r"y(\d+)t(\d+)", value)
+
+        if match:
+            return (
+                int(match.group(1)),
+                int(match.group(2))
+            )
+
+        return (999, 999)
 
     return sorted(found, key=sort_key)
 
 
 def detect_columns(raw_df):
-    df = raw_df.copy()
-    df.columns = df.columns.astype(str).str.strip().str.lower()
 
-    name_col = next((c for c in df.columns if "name" in c), None)
+    df = raw_df.copy()
+
+    # Standardise column headings
+    df.columns = (
+        df.columns.astype(str)
+        .str.strip()
+        .str.lower()
+    )
+
+    # --------------------------------------------------------
+    # STUDENT NAME
+    # --------------------------------------------------------
+
+    name_col = next(
+        (c for c in df.columns if "name" in c),
+        None
+    )
+
     if name_col is None:
         name_col = df.columns[0]
 
+    # --------------------------------------------------------
+    # STREAM / CLASS
+    # --------------------------------------------------------
+
     stream_col = next(
-        (c for c in df.columns if any(w in c for w in ["stream", "class", "form", "sec"])),
+        (
+            c for c in df.columns
+            if any(
+                word in c
+                for word in [
+                    "stream",
+                    "class",
+                    "form",
+                    "sec"
+                ]
+            )
+        ),
         None
     )
+
     if stream_col is None:
         stream_col = "__stream__"
         df[stream_col] = "GENERAL"
 
-    df[stream_col] = df[stream_col].astype(str).str.strip().str.upper()
+    df[stream_col] = (
+        df[stream_col]
+        .fillna("GENERAL")
+        .astype(str)
+        .str.strip()
+        .str.upper()
+    )
+
+    # --------------------------------------------------------
+    # DETECT VALID TERM AVERAGES
+    # --------------------------------------------------------
 
     detected_terms = detect_terms_from_columns(df.columns)
+
     if not detected_terms:
-        detected_terms = TERMS
+        raise ValueError(
+            "No valid term-average columns were found. "
+            "Use headings such as f1t1_avg, f1t2_avg "
+            "or y1t1avg."
+        )
 
     avg_cols = []
-    for term in detected_terms:
-        candidates = [c for c in df.columns if term in c and "avg" in c and "total" not in c]
-        if not candidates:
-            candidates = [c for c in df.columns if term in c and "total" not in c]
-        avg_cols.append(candidates[0] if candidates else None)
 
-    pairs = [(t, c) for t, c in zip(detected_terms, avg_cols) if c is not None]
+    for term in detected_terms:
+
+        match = re.fullmatch(
+            r"y(\d+)t(\d+)",
+            term
+        )
+
+        year = match.group(1)
+        term_number = match.group(2)
+
+        possible_columns = [
+            f"f{year}t{term_number}_avg",
+            f"f{year}t{term_number}avg",
+            f"y{year}t{term_number}_avg",
+            f"y{year}t{term_number}avg"
+        ]
+
+        selected_column = next(
+            (
+                col for col in possible_columns
+                if col in df.columns
+            ),
+            None
+        )
+
+        if selected_column is None:
+            continue
+
+        avg_cols.append(selected_column)
+
+    # Remove any terms without a matching average column
+    valid_pairs = [
+        (term, col)
+        for term, col in zip(detected_terms, avg_cols)
+    ]
+
+    terms = [pair[0] for pair in valid_pairs]
+    avg_cols = [pair[1] for pair in valid_pairs]
+
+    if not avg_cols:
+        raise ValueError(
+            "No usable term averages were detected."
+        )
+
     return (
         df,
         name_col,
         stream_col,
-        [p[0] for p in pairs],
-        [p[1] for p in pairs]
+        terms,
+        avg_cols
     )
 
 
 def prepare_data(raw_df, selected_term):
+
+    df, name_col, stream_col, terms, avg_cols = (
+        detect_columns(raw_df)
+    )
+
+    # --------------------------------------------------------
+    # SELECT THE REQUESTED TERM
+    # --------------------------------------------------------
+
+    if selected_term not in terms:
+
+        selected_term = terms[-1]
+
+    term_index = terms.index(selected_term)
+
+    target = avg_cols[term_index]
+
+    # --------------------------------------------------------
+    # CONVERT TERM AVERAGES TO NUMBERS
+    # --------------------------------------------------------
+
+    for col in avg_cols:
+
+        df[col] = pd.to_numeric(
+            df[col],
+            errors="coerce"
+        )
+
+    # --------------------------------------------------------
+    # VALIDATE SELECTED PERCENTAGE
+    # --------------------------------------------------------
+
+    df[target] = df[target].fillna(0.0)
+
+    invalid_scores = df[
+        (df[target] < 0) |
+        (df[target] > 100)
+    ]
+
+    if not invalid_scores.empty:
+
+        invalid_students = invalid_scores[
+            name_col
+        ].astype(str).tolist()
+
+        raise ValueError(
+            f"The selected term {selected_term.upper()} "
+            f"contains marks outside the valid 0-100 range. "
+            f"Check these students: "
+            f"{', '.join(invalid_students[:10])}. "
+            f"Correct the original marks before generating "
+            f"the official merit list."
+        )
+
+    # --------------------------------------------------------
+    # IDENTIFY SUBJECT COLUMNS FOR SELECTED TERM
+    # --------------------------------------------------------
+
+    year_term_match = re.fullmatch(
+        r"y(\d+)t(\d+)",
+        selected_term
+    )
+
+    year = year_term_match.group(1)
+    term_number = year_term_match.group(2)
+
+    prefix_f = f"f{year}t{term_number}"
+    prefix_y = f"y{year}t{term_number}"
+
+    subjects = []
+
+    for col in df.columns:
+
+        col_name = str(col).lower()
+
+        if not (
+            col_name.startswith(prefix_f) or
+            col_name.startswith(prefix_y)
+        ):
+            continue
+
+        # Exclude totals and average columns
+        if "total" in col_name:
+            continue
+
+        if "avg" in col_name:
+            continue
+
+        if col in [name_col, stream_col]:
+            continue
+
+        subjects.append(col)
+
+    # Convert subject marks to numeric values
+    for subject in subjects:
+
+        df[subject] = pd.to_numeric(
+            df[subject],
+            errors="coerce"
+        )
+
+    # --------------------------------------------------------
+    # RANK STUDENTS
+    # --------------------------------------------------------
+
+    df["overall_rank"] = (
+        df[target]
+        .rank(
+            ascending=False,
+            method="min"
+        )
+        .astype(int)
+    )
+
+    df["stream_rank"] = (
+        df.groupby(stream_col)[target]
+        .rank(
+            ascending=False,
+            method="min"
+        )
+        .astype(int)
+    )
+
+    # --------------------------------------------------------
+    # CALCULATE TERM-TO-TERM CHANGE
+    # --------------------------------------------------------
+
+    if term_index > 0:
+
+        previous_column = avg_cols[term_index - 1]
+
+        df["term_change"] = (
+            df[target] - df[previous_column]
+        )
+
+    else:
+
+        df["term_change"] = 0.0
+
+    # --------------------------------------------------------
+    # RETURN DATA TO THE REST OF THE APPLICATION
+    # --------------------------------------------------------
+
+    return {
+        "df": df,
+        "name_col": name_col,
+        "stream_col": stream_col,
+        "target_terms": terms,
+        "avg_cols": avg_cols,
+        "target_rank_col": target,
+        "subject_cols": subjects,
+        "analysis_term": selected_term,
+    }
+
     df, name_col, stream_col, terms, avg_cols = detect_columns(raw_df)
 
     if not avg_cols:
