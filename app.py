@@ -3037,7 +3037,7 @@ def prepare_data(raw_df, selected_term):
 
     working = raw_df.copy()
     _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
-        admission_like = [
+    admission_like = [
         c for c in df.columns
         if any(k in str(c).lower() for k in [
             "admission", "adm", "student id", "student_id",
