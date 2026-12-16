@@ -1435,8 +1435,8 @@ def get_current_term():
         term_num = 3
 
     return f"f1t{term_num}"     # was: f"y1t{term_num}"
-    except Exception:
-        pass
+        except Exception:
+            pass
 
     # Fallback: extract from current_term setting
     term_num = 1
