@@ -5343,18 +5343,28 @@ elif page == "Academic Results":
     df = data["df"]
 
     # --- CLASS TEACHER: READ-ONLY REVIEW ---
-    if is_class_teacher and assigned_class:
-        st.subheader(f"📊 Class Review — {assigned_class}")
-        st.info("You are a Class Teacher. You can view all subjects for your class but cannot edit marks.")
-
+if is_class_teacher and assigned_class:
+    st.subheader(f"📊 Class Review — {assigned_class}")
+    st.info("You are a Class Teacher. You can view all subjects for your class but cannot edit marks.")
+    
+    try:
+        students_in_class = supabase.table("students").select("username").eq("class_name", assigned_class).execute().data or []
+        allowed = [str(s["username"]) for s in students_in_class]
+    except Exception:
+        allowed = []
+    
+    if allowed and "admission_col" in data:
+        class_df = df[df[data["admission_col"]].astype(str).isin(allowed)]
+    else:
         class_df = df[df[data["stream_col"]].astype(str).str.lower() == str(assigned_class).lower()]
-        if class_df.empty:
-            st.warning(f"No students found in {assigned_class}.")
-            st.stop()
-
-        display_cols = [data["name_col"]] + data["subject_cols"]
-        st.dataframe(class_df[display_cols], use_container_width=True, hide_index=True)
+    
+    if class_df.empty:
+        st.warning(f"No students found in {assigned_class}.")
         st.stop()
+    
+    display_cols = [data["name_col"]] + data["subject_cols"]
+    st.dataframe(class_df[display_cols], use_container_width=True, hide_index=True)
+    st.stop()
 
         # --- SUBJECT TEACHER: EDITABLE MARK ENTRY ---
     st.subheader("📝 Enter Marks")
@@ -5370,24 +5380,21 @@ elif page == "Academic Results":
 
     my_classes = sorted(set(a["class_name"] for a in assignments if a.get("class_name")))
     classes = my_classes if my_classes else sorted(df[data["stream_col"]].astype(str).unique().tolist())
-    selected_class = st.selectbox("Select Class", classes)
-
-    subject_options = my_subjects if my_subjects else [clean_label(s) for s in data["subject_cols"]]
+        selected_class = st.selectbox("Select Class", classes)
     selected_subject = st.selectbox("Select Subject", subject_options)
-
-        # Get students belonging to the selected class from students table
+    
+    # Get students in this class from the students table
     try:
         students_in_class = supabase.table("students").select("username, student_full_name").eq("class_name", selected_class).execute().data or []
         allowed_usernames = [str(s["username"]) for s in students_in_class]
     except Exception:
         allowed_usernames = []
-
+    
     if allowed_usernames and "admission_col" in data:
         class_df = df[df[data["admission_col"]].astype(str).isin(allowed_usernames)]
     else:
-        # Fallback: match by stream code if class_name not set
-        class_df = df[df[data["stream_col"]].astype(str) == selected_class]
-
+        class_df = df[df[data["stream_col"]].astype(str).str.lower() == str(selected_class).lower()]
+    
     if class_df.empty:
         st.warning(f"No students found in {selected_class}.")
         st.stop()
