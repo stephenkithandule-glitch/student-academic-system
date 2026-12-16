@@ -3035,7 +3035,7 @@ def prepare_data(raw_df, selected_term):
     for col in avg_cols:
         df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
 
-            working = raw_df.copy()
+    working = raw_df.copy()
     _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
         admission_like = [
         c for c in df.columns
