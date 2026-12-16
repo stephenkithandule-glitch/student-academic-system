@@ -2950,79 +2950,129 @@ def generate_receipt_pdf(payment_row, school_name, balance_before, balance_after
     doc.build(story, onFirstPage=draw_watermark, onLaterPages=draw_watermark)
     buf.seek(0)
     return buf
+
 # ============================================================
-# DATA PREPARATION
+# HIGH-SCHOOL ACADEMIC DATA PROCESSING
+# STANDARD: FORM 1 - FORM 4, TERMS 1 - 3
 # ============================================================
 
+def normalize_academic_term(value):
+    """
+    Convert old university-style year labels to
+    high-school Form labels.
+
+    y1t1 -> f1t1
+    y2t1 -> f2t1
+    f2t1 -> f2t1
+    """
+
+    value = str(value).strip().lower()
+
+    match = re.fullmatch(r"([yf])(\d+)t(\d+)", value)
+
+    if not match:
+        return value
+
+    form_number = int(match.group(2))
+    term_number = int(match.group(3))
+
+    return f"f{form_number}t{term_number}"
+
+
+def format_term_label(value):
+    """Convert f2t1 into Form 2 - Term 1."""
+
+    term = normalize_academic_term(value)
+
+    match = re.fullmatch(r"f(\d+)t(\d+)", term)
+
+    if not match:
+        return str(value)
+
+    form_number = match.group(1)
+    term_number = match.group(2)
+
+    return f"Form {form_number} - Term {term_number}"
+
+
 def clean_label(value):
-    value = str(value)
-    # Strip y1t1 / f1t1 style prefixes
-    value = re.sub(r"^[yf]\d+t\d+", "", value, flags=re.IGNORECASE).strip()
-    value = value.strip("_- ").replace("_", " ").replace("-", " ")
+
+    value = str(value).strip()
+
+    # Remove either high-school or legacy year prefix
+    value = re.sub(
+        r"^(?:[yf])\d+t\d+",
+        "",
+        value,
+        flags=re.IGNORECASE
+    )
+
+    value = value.strip("_- ")
+    value = value.replace("_", " ").replace("-", " ")
+
     return value.title() if value else str(value).upper()
 
 
-# ============================================================
-# CORRECTED DATA PREPARATION
-# Supports:
-# f1t1_avg, f1t2_avg, f1t3_avg
-# y1t1avg, y1t2avg, y1t3avg
-#
-# Excludes:
-# totals, annual totals, and duplicated average headers.
-# ============================================================
-
 def detect_terms_from_columns(columns):
     """
-    Detect genuine term-average columns.
+    Detect ONLY genuine average columns.
 
-    Examples:
-        f1t1_avg  -> y1t1
-        f1t2_avg  -> y1t2
-        y1t1avg   -> y1t1
+    Accepted:
+        f1t1_avg
+        f1t2_avg
+        f2t1_avg
+        y1t1avg
+        y2t1avg
 
-    Does not mistake y1t1+t2+t3 for a term average.
-    Does not accept duplicated headers such as f2t1_avg.1.
+    Rejected:
+        y1t1+t2+t3
+        f1t1totals
+        f1t1maths
+        f2t1_avg.1
     """
 
     found = set()
 
-    pattern = re.compile(
-        r"^(?:f|y)(\d+)t(\d+)_?avg$",
+    average_pattern = re.compile(
+        r"^([yf])(\d+)t(\d+)_?avg$",
         re.IGNORECASE
     )
 
-    for col in columns:
-        col_name = str(col).strip().lower()
+    for column in columns:
 
-        match = pattern.fullmatch(col_name)
+        column_name = str(column).strip().lower()
 
-        if match:
-            year = int(match.group(1))
-            term = int(match.group(2))
+        match = average_pattern.fullmatch(column_name)
 
-            canonical_term = f"y{year}t{term}"
-            found.add(canonical_term)
+        if not match:
+            continue
 
-    def sort_key(value):
-        match = re.match(r"y(\d+)t(\d+)", value)
+        form_number = int(match.group(2))
+        term_number = int(match.group(3))
 
-        if match:
-            return (
-                int(match.group(1)),
-                int(match.group(2))
-            )
+        # This is a secondary-school Form, not a university year.
+        if form_number < 1 or form_number > 4:
+            continue
 
-        return (999, 999)
+        if term_number < 1 or term_number > 3:
+            continue
 
-    return sorted(found, key=sort_key)
+        found.add(f"f{form_number}t{term_number}")
+
+    return sorted(
+        found,
+        key=lambda term: (
+            int(re.search(r"f(\d+)", term).group(1)),
+            int(re.search(r"t(\d+)", term).group(1))
+        )
+    )
 
 
 def detect_columns(raw_df):
 
     df = raw_df.copy()
 
-    # Standardise column headings
+    # Standardise headings without changing the original marks.
     df.columns = (
         df.columns.astype(str)
         .str.strip()
@@ -3050,18 +3100,14 @@ def detect_columns(raw_df):
             c for c in df.columns
             if any(
                 word in c
-                for word in [
-                    "stream",
-                    "class",
-                    "form",
-                    "sec"
-                ]
+                for word in ["stream", "class", "form", "sec"]
             )
         ),
         None
     )
 
     if stream_col is None:
+
         stream_col = "__stream__"
         df[stream_col] = "GENERAL"
 
@@ -3074,63 +3120,38 @@ def detect_columns(raw_df):
     )
 
     # --------------------------------------------------------
-    # DETECT VALID TERM AVERAGES
+    # DETECT REAL TERM AVERAGES
     # --------------------------------------------------------
 
     detected_terms = detect_terms_from_columns(df.columns)
 
-    if not detected_terms:
-        raise ValueError(
-            "No valid term-average columns were found. "
-            "Use headings such as f1t1_avg, f1t2_avg "
-            "or y1t1avg."
-        )
-
-    avg_cols = []
+    
+    valid_pairs = []
 
     for term in detected_terms:
 
-        match = re.fullmatch(
-            r"y(\d+)t(\d+)",
-            term
-        )
+        match = re.fullmatch(r"f(\d+)t(\d+)", term)
 
-        year = match.group(1)
+        form_number = match.group(1)
         term_number = match.group(2)
 
-        possible_columns = [
-            f"f{year}t{term_number}_avg",
-            f"f{year}t{term_number}avg",
-            f"y{year}t{term_number}_avg",
-            f"y{year}t{term_number}avg"
+        candidates = [
+            f"f{form_number}t{term_number}_avg",
+            f"f{form_number}t{term_number}avg",
+            f"y{form_number}t{term_number}_avg",
+            f"y{form_number}t{term_number}avg",
         ]
 
         selected_column = next(
-            (
-                col for col in possible_columns
-                if col in df.columns
-            ),
+            (c for c in candidates if c in df.columns),
             None
         )
 
-        if selected_column is None:
-            continue
+        if selected_column is not None:
+            valid_pairs.append((term, selected_column))
 
-        avg_cols.append(selected_column)
-
-    # Remove any terms without a matching average column
-    valid_pairs = [
-        (term, col)
-        for term, col in zip(detected_terms, avg_cols)
-    ]
-
-    terms = [pair[0] for pair in valid_pairs]
-    avg_cols = [pair[1] for pair in valid_pairs]
-
-    if not avg_cols:
-        raise ValueError(
-            "No usable term averages were detected."
-        )
+    terms = [item[0] for item in valid_pairs]
+    avg_cols = [item[1] for item in valid_pairs]
 
     return (
         df,
@@ -3141,40 +3162,48 @@ def detect_columns(raw_df):
     )
 
 
+
 def prepare_data(raw_df, selected_term):
 
-    df, name_col, stream_col, terms, avg_cols = (
-        detect_columns(raw_df)
-    )
+    (
+        df,
+        name_col,
+        stream_col,
+        terms,
+        avg_cols
+    ) = detect_columns(raw_df)
 
-    # --------------------------------------------------------
-    # SELECT THE REQUESTED TERM
-    # --------------------------------------------------------
+    if not avg_cols:
+
+        raise ValueError(
+            "No valid secondary-school term averages found. "
+            "Use headings such as f1t1_avg, f1t2_avg "
+            "and f2t1_avg."
+        )
+
+    # Convert any old y-style selection to Form naming.
+    selected_term = normalize_academic_term(selected_term)
 
     if selected_term not in terms:
-
         selected_term = terms[-1]
 
     term_index = terms.index(selected_term)
-
     target = avg_cols[term_index]
 
     # --------------------------------------------------------
-    # CONVERT TERM AVERAGES TO NUMBERS
+    # CONVERT AVERAGES TO NUMERIC VALUES
     # --------------------------------------------------------
 
-    for col in avg_cols:
+    for column in avg_cols:
 
-        df[col] = pd.to_numeric(
-            df[col],
+        df[column] = pd.to_numeric(
+            df[column],
             errors="coerce"
-        )
+        ).fillna(0.0)
 
     # --------------------------------------------------------
-    # VALIDATE SELECTED PERCENTAGE
+    # VALIDATE THE SELECTED AVERAGE
     # --------------------------------------------------------
-
-    df[target] = df[target].fillna(0.0)
 
     invalid_scores = df[
         (df[target] < 0) |
@@ -3183,90 +3212,112 @@ def prepare_data(raw_df, selected_term):
 
     if not invalid_scores.empty:
 
-        invalid_students = invalid_scores[
-            name_col
-        ].astype(str).tolist()
+        invalid_names = invalid_scores[name_col].astype(str).tolist()
 
         raise ValueError(
-            f"The selected term {selected_term.upper()} "
-            f"contains marks outside the valid 0-100 range. "
-            f"Check these students: "
-            f"{', '.join(invalid_students[:10])}. "
-            f"Correct the original marks before generating "
-            f"the official merit list."
+            f"{format_term_label(selected_term)} contains "
+            f"averages outside 0-100. Check: "
+            f"{', '.join(invalid_names[:10])}."
         )
 
     # --------------------------------------------------------
-    # IDENTIFY SUBJECT COLUMNS FOR SELECTED TERM
+    # IDENTIFY ONLY REAL SUBJECT COLUMNS
     # --------------------------------------------------------
 
-    year_term_match = re.fullmatch(
-        r"y(\d+)t(\d+)",
-        selected_term
+    form_number = int(
+        re.search(r"f(\d+)", selected_term).group(1)
     )
 
-    year = year_term_match.group(1)
-    term_number = year_term_match.group(2)
+    term_number = int(
+        re.search(r"t(\d+)", selected_term).group(1)
+    )
 
-    prefix_f = f"f{year}t{term_number}"
-    prefix_y = f"y{year}t{term_number}"
+    subject_pattern = re.compile(
+        rf"^(?:f|y){form_number}t{term_number}"
+        rf"([a-z][a-z0-9_]*)$",
+        re.IGNORECASE
+    )
+
+    admission_like = [
+        c for c in df.columns
+        if any(
+            word in str(c).lower()
+            for word in [
+                "admission",
+                "adm",
+                "student id",
+                "student_id",
+                "index",
+                "reg no",
+                "registration"
+            ]
+        )
+    ]
+
+    excluded_columns = set(
+        [name_col, stream_col, target] + admission_like
+    )
 
     subjects = []
 
-    for col in df.columns:
+    for column in df.columns:
 
-        col_name = str(col).lower()
+        if column in excluded_columns:
+            continue
 
-        if not (
-            col_name.startswith(prefix_f) or
-            col_name.startswith(prefix_y)
+        match = subject_pattern.fullmatch(str(column))
+
+        if not match:
+            continue
+
+        subject_name = match.group(1).lower()
+
+        # Exclude totals, averages and summary fields.
+        if any(
+            word in subject_name
+            for word in [
+                "total",
+                "avg",
+                "average",
+                "mean",
+                "annual",
+                "overall"
+            ]
         ):
             continue
 
-        # Exclude totals and average columns
-        if "total" in col_name:
-            continue
+        subjects.append(column)
 
-        if "avg" in col_name:
-            continue
-
-        if col in [name_col, stream_col]:
-            continue
-
-        subjects.append(col)
-
-    # Convert subject marks to numeric values
+    # Convert genuine subject marks to numbers.
     for subject in subjects:
 
         df[subject] = pd.to_numeric(
             df[subject],
             errors="coerce"
-        )
+        ).fillna(0.0)
 
     # --------------------------------------------------------
-    # RANK STUDENTS
+    # OVERALL RANKING
     # --------------------------------------------------------
 
     df["overall_rank"] = (
         df[target]
-        .rank(
-            ascending=False,
-            method="min"
-        )
-        .astype(int)
-    )
-
-    df["stream_rank"] = (
-        df.groupby(stream_col)[target]
-        .rank(
-            ascending=False,
-            method="min"
-        )
+        .rank(ascending=False, method="min")
         .astype(int)
     )
 
     # --------------------------------------------------------
-    # CALCULATE TERM-TO-TERM CHANGE
+    # STREAM RANKING
+    # --------------------------------------------------------
+
+    df["stream_rank"] = (
+        df.groupby(stream_col)[target]
+        .rank(ascending=False, method="min")
+        .astype(int)
+    )
+
+    # --------------------------------------------------------
+    # TERM-TO-TERM CHANGE
     # --------------------------------------------------------
 
     if term_index > 0:
@@ -3282,7 +3333,7 @@ def prepare_data(raw_df, selected_term):
         df["term_change"] = 0.0
 
     # --------------------------------------------------------
-    # RETURN DATA TO THE REST OF THE APPLICATION
+    # RETURN DATA TO THE APPLICATION
     # --------------------------------------------------------
 
     return {
@@ -3294,68 +3345,9 @@ def prepare_data(raw_df, selected_term):
         "target_rank_col": target,
         "subject_cols": subjects,
         "analysis_term": selected_term,
+        "analysis_term_label": format_term_label(selected_term),
     }
 
-    df, name_col, stream_col, terms, avg_cols = detect_columns(raw_df)
-
-    if not avg_cols:
-        raise ValueError(
-            "No term columns were detected. Use names such as y1t1avg, y1t2avg and y2t3avg."
-        )
-
-    if selected_term not in terms:
-        selected_term = terms[-1]
-
-    target = avg_cols[terms.index(selected_term)]
-
-    for col in avg_cols:
-        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
-
-    working = raw_df.copy()
-    _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
-    admission_like = [
-        c for c in df.columns
-        if any(k in str(c).lower() for k in [
-            "admission", "adm", "student id", "student_id",
-            "index", "reg no", "registration"
-        ])
-    ]
-    exclude = set([name_col, stream_col] + admission_like)
-
-    subjects = [
-        c for c in df.columns
-        if str(selected_term).lower() in str(c).lower()
-        and c != target
-        and "avg" not in str(c).lower()
-        and "total" not in str(c).lower()
-        and str(c).lower() not in ("avg", "average")
-        and c not in exclude
-    ]
-
-    for subject in subjects:
-        df[subject] = pd.to_numeric(df[subject], errors="coerce").fillna(0.0)
-
-    df["overall_rank"] = df[target].rank(ascending=False, method="min").astype(int)
-    df["stream_rank"] = df.groupby(stream_col)[target].rank(
-        ascending=False, method="min"
-    ).astype(int)
-
-    if len(avg_cols) >= 2:
-        previous = avg_cols[avg_cols.index(target) - 1]
-        df["term_change"] = df[target] - df[previous]
-    else:
-        df["term_change"] = 0.0
-
-    return {
-        "df": df,
-        "name_col": name_col,
-        "stream_col": stream_col,
-        "target_terms": terms,
-        "avg_cols": avg_cols,
-        "target_rank_col": target,
-        "subject_cols": subjects,
-        "analysis_term": selected_term,
-    }
 
 
 def school_statistics(data):
@@ -3641,7 +3633,7 @@ def generate_master_pdf(data, school_name):
     story = []
     pdf_school_header(
         story, school_name, styles,
-        f"MASTER ACADEMIC MERIT REPORT | {data['analysis_term'].upper()} | "
+        f"MASTER ACADEMIC MERIT REPORT | {data['analysis_term_label']} | "
         f"Academic Year {st.session_state.get('academic_year', '')} | "
         f"Generated {datetime.now():%Y-%m-%d %H:%M}"
     )
@@ -3661,7 +3653,7 @@ def generate_master_pdf(data, school_name):
         ])
         pdf_school_header(
             story, school_name, styles,
-            f"STREAM {stream} MERIT REPORT | {data['analysis_term'].upper()} | "
+            f"STREAM {stream} MERIT REPORT | {data['analysis_term_label']} | "
             f"Academic Year {st.session_state.get('academic_year', '')}"
         )
         story.extend([
@@ -3754,7 +3746,7 @@ def generate_student_pdf(student, data, school_name, class_comment=None, report_
     story = []
     pdf_school_header(
         story, school_name, styles,
-        f"STUDENT REPORT CARD | {data['analysis_term'].upper()} | "
+        f"STUDENT REPORT CARD | {data['analysis_term_label']} | "
         f"Academic Year {st.session_state.get('academic_year', '')}"
     )
     story.append(Spacer(1, 3))
@@ -4409,8 +4401,12 @@ if uploaded:
         raw = pd.read_excel(uploaded)
         _, _, _, detected_terms, _ = detect_columns(raw)
         if detected_terms:
-            selected_term = st.sidebar.selectbox(
-                "Analysis term", detected_terms, index=len(detected_terms) - 1
+selected_term = st.sidebar.selectbox(
+    "Select Academic Term",
+    detected_terms,
+    index=len(detected_terms) - 1,
+    format_func=format_term_label
+)
             )
             if st.sidebar.button("Load / Analyse Results", type="primary", use_container_width=True):
                 st.session_state.raw_data = raw.copy()
@@ -4468,7 +4464,7 @@ st.markdown(
     unsafe_allow_html=True
 )
 st.markdown(
-    f'<div class="app-subtitle">Academic Management System • V20 • {data["analysis_term"].upper() if data is not None else "Learning Centre"}</div>',
+    f'<div class="app-subtitle">Academic Management System • V20 • {data["analysis_term_label"] if data is not None else "Learning Centre"}</div>',
     unsafe_allow_html=True
 )
 
@@ -4594,7 +4590,7 @@ if page == "Parent Portal":
         f"""<div class="school-banner">
         <div class="school-name">{student[name_col]}</div>
         <div class="school-subtitle">Stream: {student[stream_col]} &nbsp; • &nbsp;
-        {data['analysis_term'].upper()} &nbsp; • &nbsp;
+        {data['analysis_term_label']} &nbsp; • &nbsp;
         Academic Year {st.session_state.get('academic_year','')}</div>
         </div>""",
         unsafe_allow_html=True
@@ -5307,7 +5303,7 @@ elif page == "Students":
     st.markdown(
         f"""<div class="school-banner">
         <div class="school-name">{selected}</div>
-        <div class="school-subtitle">Stream: {student[stream_col]} &nbsp; • &nbsp; {data['analysis_term'].upper()} &nbsp; • &nbsp; Academic Year {st.session_state.get('academic_year','')}</div>
+        <div class="school-subtitle">Stream: {student[stream_col]} &nbsp; • &nbsp; {data['analysis_term_label']} &nbsp; • &nbsp; Academic Year {st.session_state.get('academic_year','')}</div>
         </div>""", unsafe_allow_html=True
     )
 
@@ -5806,7 +5802,7 @@ elif page == "Streams":
 elif page == "Master Merit List":
     st.subheader("🏆 Master School Merit List")
     st.caption(
-        f"{st.session_state.school_name} • {data['analysis_term'].upper()} • "
+        f"{st.session_state.school_name} • {data['analysis_term_label']} • "
         f"Academic Year {st.session_state.get('academic_year', '')}"
     )
 
@@ -5870,7 +5866,7 @@ elif page == "Master Merit List":
     st.download_button(
         "⬇️ Download Complete Master Merit PDF",
         data=master_pdf.getvalue(),
-        file_name=f"Master_Merit_{data['analysis_term'].upper()}.pdf",
+        file_name=f"Master_Merit_{data['analysis_term_label']}.pdf",
         mime="application/pdf",
         use_container_width=True
     )
@@ -9353,7 +9349,7 @@ For **every term**, the app expects 3 types of columns:
             st.write("### Current data")
             st.write(f"**File:** {st.session_state.raw_file_name or 'No file loaded'}")
             if data is not None:
-                st.write(f"**Analysis term:** {data['analysis_term'].upper()}")
+                st.write(f"**Analysis term:** {data['analysis_term_label']}")
                 st.write(f"**Students:** {len(df)}")
                 st.write(f"**Streams:** {df[stream_col].nunique()}")
 
