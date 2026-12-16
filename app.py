@@ -3035,36 +3035,26 @@ def prepare_data(raw_df, selected_term):
     for col in avg_cols:
         df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
 
-        # Identify admission-like columns so they are NOT treated as subjects
-    admission_like = [
+            working = raw_df.copy()
+    _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
+        admission_like = [
         c for c in df.columns
         if any(k in str(c).lower() for k in [
             "admission", "adm", "student id", "student_id",
             "index", "reg no", "registration"
         ])
     ]
-
     exclude = set([name_col, stream_col] + admission_like)
 
     subjects = [
         c for c in df.columns
-        if selected_term in str(c).lower()
+        if str(selected_term).lower() in str(c).lower()
         and c != target
         and "avg" not in str(c).lower()
         and "total" not in str(c).lower()
         and str(c).lower() not in ("avg", "average")
         and c not in exclude
     ]
-
-    if not subjects:
-        excluded = set(avg_cols + [name_col, stream_col])
-        for col in df.columns:
-            if "total" in str(col).lower():
-                excluded.add(col)
-        subjects = [
-            c for c in df.columns
-            if c not in excluded and pd.api.types.is_numeric_dtype(df[c])
-        ]
 
     for subject in subjects:
         df[subject] = pd.to_numeric(df[subject], errors="coerce").fillna(0.0)
