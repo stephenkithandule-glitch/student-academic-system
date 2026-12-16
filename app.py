@@ -5181,17 +5181,17 @@ elif page == "Student Records":
             "index", "reg no", "registration"
         ])
     ]
-exclude = set([name_col, stream_col] + admission_like)
-
-subjects = [
-    c for c in df.columns
-    if str(selected_term).lower() in str(c).lower()
-    and c != target
-    and "avg" not in str(c).lower()
-    and "total" not in str(c).lower()
-    and str(c).lower() not in ("avg", "average")
-    and c not in exclude
-]
+    exclude = set([name_col, stream_col] + admission_like)
+    
+    subjects = [
+        c for c in df.columns
+        if str(selected_term).lower() in str(c).lower()
+        and c != target
+        and "avg" not in str(c).lower()
+        and "total" not in str(c).lower()
+        and str(c).lower() not in ("avg", "average")
+        and c not in exclude
+    ]
     admission_col = admission_candidates[0] if admission_candidates else None
 
     tab_edit, tab_add, tab_delete, tab_export = st.tabs(["✏️ Edit Student", "➕ Add Student", "🗑️ Remove Student", "📥 Save / Export"])
