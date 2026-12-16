@@ -5178,18 +5178,18 @@ elif page == "Student Records":
     working = raw_df.copy()
     _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
     admission_candidates = [
-    c for c in df.columns
-    if any(k in str(c).lower() for k in ["admission", "adm", "student id", "student_id", "index", "reg no", "registration"])
-]
-exclude = set([name_col, stream_col] + admission_candidates)
-subjects = [
-    c for c in df.columns
-    if selected_term in c
-    and c != target
-    and "avg" not in c
-    and "total" not in c
-    and c not in exclude
-]
+        c for c in df.columns
+        if any(k in str(c).lower() for k in ["admission", "adm", "student id", "student_id", "index", "reg no", "registration"])
+    ]
+    exclude = set([name_col, stream_col] + admission_candidates)
+    subjects = [
+        c for c in df.columns
+        if selected_term in c
+        and c != target
+        and "avg" not in c
+        and "total" not in c
+        and c not in exclude
+    ]
     admission_col = admission_candidates[0] if admission_candidates else None
 
     tab_edit, tab_add, tab_delete, tab_export = st.tabs(["✏️ Edit Student", "➕ Add Student", "🗑️ Remove Student", "📥 Save / Export"])
