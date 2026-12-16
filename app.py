@@ -4443,8 +4443,8 @@ elif st.session_state.user_role == "teacher":
 else:
     nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Settings", "❓ Help & Guides"]
 
-requested_page = st.query_params.get("go")  if requested_page in nav_items:     st.session_state["main_navigation"] = requested_page     del st.query_params["go"]  if "main_navigation" not in st.session_state:     st.session_state["main_navigation"] = nav_items[0]  page = st.sidebar.radio(     "Navigation",     nav_items,     key="main_navigation" )
-st.sidebar.caption(f"Signed in as: **{st.session_state.user_role.title()}**")
+    requested_page = st.query_params.get("go")  if requested_page in nav_items:     st.session_state["main_navigation"] = requested_page     del st.query_params["go"]  if "main_navigation" not in st.session_state:     st.session_state["main_navigation"] = nav_items[0]  page = st.sidebar.radio(     "Navigation",     nav_items,     key="main_navigation" )
+    st.sidebar.caption(f"Signed in as: **{st.session_state.user_role.title()}**")
 
 
 
