@@ -3337,16 +3337,16 @@ def prepare_data(raw_df, selected_term):
     # --------------------------------------------------------
 
         return {
-        "df": df,
-        "name_col": name_col,
-        "stream_col": stream_col,
-        "target_terms": terms,
-        "avg_cols": avg_cols,
-        "target_rank_col": target,
-        "subject_cols": subjects,
-        "analysis_term": selected_term,
-        "analysis_term_label": str(selected_term).upper(),
-    }
+    "df": df,
+    "name_col": name_col,
+    "stream_col": stream_col,
+    "target_terms": terms,
+    "avg_cols": avg_cols,
+    "target_rank_col": target,
+    "subject_cols": subjects,
+    "analysis_term": selected_term,
+    "analysis_term_label": format_term_label(selected_term),
+}
 
 
 
@@ -4457,16 +4457,21 @@ else:
 
 # ============================================================
 # HEADER
-# ============================================================
+
+# Display the academic term using secondary-school terminology
+current_term_display = (
+    format_term_label(data["analysis_term"])
+    if data is not None
+    else "Learning Centre"
+)
 
 st.markdown(
-    f'<div class="app-title">{st.session_state.school_name}</div>',
+    f'<div class="app-subtitle">'
+    f'Academic Management System • V20 • {current_term_display}'
+    f'</div>',
     unsafe_allow_html=True
 )
-st.markdown(
-    f'<div class="app-subtitle">Academic Management System • V20 • {data["analysis_term_label"] if data is not None else "Learning Centre"}</div>',
-    unsafe_allow_html=True
-)
+
 
 
 # ============================================================
