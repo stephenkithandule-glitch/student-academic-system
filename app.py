@@ -5100,6 +5100,7 @@ if page == "Dashboard":
 
         st.stop()
 
+    
     # ============================================================
     # TEACHER DASHBOARD
     # ============================================================
@@ -5107,7 +5108,9 @@ if page == "Dashboard":
 
         # --- CHECK IF TEACHER IS ALSO ADMIN ---
         try:
-            user_record = supabase.table("users").select("role").eq("username", st.session_state.username).execute().data
+            user_record = supabase.table("users").select("role").eq(
+                "username", st.session_state.username
+            ).execute().data
             is_also_admin = user_record[0]["role"] == "admin" if user_record else False
         except Exception:
             is_also_admin = False
@@ -5153,6 +5156,7 @@ if page == "Dashboard":
 
         # --- TEACHER KPI CARDS ---
         col1, col2, col3, col4 = st.columns(4)
+
         with col1:
             st.markdown("""
             <div class="kpi-card kpi-green">
@@ -5161,6 +5165,7 @@ if page == "Dashboard":
                 <div class="kpi-delta">Form 1 East, Form 2 West, Form 3 South</div>
             </div>
             """, unsafe_allow_html=True)
+
         with col2:
             st.markdown("""
             <div class="kpi-card kpi-blue">
@@ -5169,6 +5174,7 @@ if page == "Dashboard":
                 <div class="kpi-delta">Across my classes</div>
             </div>
             """, unsafe_allow_html=True)
+
         with col3:
             st.markdown("""
             <div class="kpi-card kpi-red">
@@ -5177,6 +5183,7 @@ if page == "Dashboard":
                 <div class="kpi-delta">Needs attention</div>
             </div>
             """, unsafe_allow_html=True)
+
         with col4:
             st.markdown("""
             <div class="kpi-card kpi-purple">
@@ -5199,60 +5206,83 @@ if page == "Dashboard":
         # --- TEACHER QUICK ACTIONS ---
         st.markdown("#### ⚡ Quick Actions")
 
-qa1, qa2, qa3, qa4 = st.columns(4)
+        qa1, qa2, qa3, qa4 = st.columns(4)
 
-with qa1:
-    if st.button("📝 Enter Marks", use_container_width=True):
-        st.query_params["go"] = "Academic Results"
-        st.rerun()
+        with qa1:
+            if st.button("📝 Enter Marks", use_container_width=True):
+                st.query_params["go"] = "Academic Results"
+                st.rerun()
 
-with qa2:
-    if st.button("📋 View Class List", use_container_width=True):
-        st.query_params["go"] = "Students"
-        st.rerun()
+        with qa2:
+            if st.button("📋 View Class List", use_container_width=True):
+                st.query_params["go"] = "Students"
+                st.rerun()
 
-with qa3:
-    if st.button("📊 View Results", use_container_width=True):
-        st.query_params["go"] = "Academic Results"
-        st.rerun()
+        with qa3:
+            if st.button("📊 View Results", use_container_width=True):
+                st.query_params["go"] = "Academic Results"
+                st.rerun()
 
-with qa4:
-    if st.button("📚 Learning Centre", use_container_width=True):
-        st.query_params["go"] = "Learning Centre"
-        st.rerun()
+        with qa4:
+            if st.button("📚 Learning Centre", use_container_width=True):
+                st.query_params["go"] = "Learning Centre"
+                st.rerun()
 
         # --- TEACHER LIVE TIMETABLE ---
         st.markdown("---")
         st.subheader("📅 My Live Timetable")
+
         try:
             teacher_name = st.session_state.get('student_name', '')
-            tt_teacher = supabase.table("tt_teachers").select("id").ilike("full_name", teacher_name).execute().data
+
+            tt_teacher = supabase.table("tt_teachers").select("id").ilike(
+                "full_name", teacher_name
+            ).execute().data
+
             if tt_teacher:
                 teacher_id = tt_teacher[0]["id"]
-                my_slots = supabase.table("tt_generated").select("*").eq("teacher_id", teacher_id).execute().data or []
+
+                my_slots = supabase.table("tt_generated").select("*").eq(
+                    "teacher_id", teacher_id
+                ).execute().data or []
+
                 if my_slots:
                     periods = sorted(list(set([s["period_no"] for s in my_slots])))
                     days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+
                     grid_data = []
+
                     for p in periods:
                         row = {"Period": p}
+
                         for d in days:
-                            slot = next((s for s in my_slots if s["period_no"] == p and s["day_of_week"] == d), None)
+                            slot = next(
+                                (s for s in my_slots
+                                 if s["period_no"] == p and s["day_of_week"] == d),
+                                None
+                            )
+
                             if slot:
                                 row[d] = f"{slot['subject_name']} ({slot['class_name']})"
                             else:
                                 row[d] = "—"
+
                         grid_data.append(row)
+
                     df_grid = pd.DataFrame(grid_data)
                     st.dataframe(df_grid, use_container_width=True, hide_index=True)
+
                 else:
                     st.info("No timetable has been generated for you yet.")
+
             else:
                 st.warning("Your teacher profile is not linked to the timetable engine yet.")
+
         except Exception as e:
             st.error(f"Could not load timetable: {e}")
 
         st.stop()
+
 
 # ============================================================
 # STUDENTS
