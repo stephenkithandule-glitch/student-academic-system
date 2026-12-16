@@ -5380,7 +5380,7 @@ if is_class_teacher and assigned_class:
 
     my_classes = sorted(set(a["class_name"] for a in assignments if a.get("class_name")))
     classes = my_classes if my_classes else sorted(df[data["stream_col"]].astype(str).unique().tolist())
-        selected_class = st.selectbox("Select Class", classes)
+    selected_class = st.selectbox("Select Class", classes)
     selected_subject = st.selectbox("Select Subject", subject_options)
     
     # Get students in this class from the students table
