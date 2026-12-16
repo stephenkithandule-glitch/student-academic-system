@@ -4407,7 +4407,7 @@ selected_term = st.sidebar.selectbox(
     index=len(detected_terms) - 1,
     format_func=format_term_label
 )
-            )
+            
             if st.sidebar.button("Load / Analyse Results", type="primary", use_container_width=True):
                 st.session_state.raw_data = raw.copy()
                 st.session_state.data = prepare_data(raw, selected_term)
