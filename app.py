@@ -4463,7 +4463,7 @@ page = st.sidebar.radio(
     key="main_navigation"
 )
 
-    st.sidebar.caption(f"Signed in as: **{st.session_state.user_role.title()}**")
+    
 
 
 
