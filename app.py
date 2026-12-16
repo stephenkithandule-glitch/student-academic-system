@@ -2962,16 +2962,14 @@ def generate_receipt_pdf(payment_row, school_name, balance_before, balance_after
 
 def clean_label(value):
     value = str(value)
-    for term in TERMS:
-        if value.lower().startswith(term):
-            remainder = value[len(term):].strip()
-            return remainder.replace("_", " ").replace("-", " ").title() or term.upper()
-    return value.replace("_", " ").replace("-", " ").title()
-
+    # Strip y1t1 / f1t1 style prefixes
+    value = re.sub(r"^[yf]\d+t\d+", "", value, flags=re.IGNORECASE).strip()
+    value = value.strip("_- ").replace("_", " ").replace("-", " ")
+    return value.title() if value else str(value).upper()
 
 def detect_terms_from_columns(columns):
     """Scan columns and return a sorted list of unique terms like ['y1t1','y1t2','y2t3','y3t1',...]."""
-    pattern = re.compile(r"^(y\d+t\d+)")
+    pattern = re.compile(r"^([yf]\d+t\d+)")
     found = set()
     for col in columns:
         col_lower = str(col).lower().strip()
@@ -2980,7 +2978,7 @@ def detect_terms_from_columns(columns):
             found.add(match.group(1))
 
     def sort_key(t):
-        m = re.match(r"y(\d+)t(\d+)", t)
+        m = re.match(r"[yf](\d+)t(\d+)", t)
         if m:
             return (int(m.group(1)), int(m.group(2)))
         return (0, 0)
@@ -5180,9 +5178,18 @@ elif page == "Student Records":
     working = raw_df.copy()
     _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
     admission_candidates = [
-        c for c in working.columns
-        if any(k in str(c).lower() for k in ["admission", "adm", "student id", "student_id", "id", "reg no", "registration"])
-    ]
+    c for c in df.columns
+    if any(k in str(c).lower() for k in ["admission", "adm", "student id", "student_id", "index", "reg no", "registration"])
+]
+exclude = set([name_col, stream_col] + admission_candidates)
+subjects = [
+    c for c in df.columns
+    if selected_term in c
+    and c != target
+    and "avg" not in c
+    and "total" not in c
+    and c not in exclude
+]
     admission_col = admission_candidates[0] if admission_candidates else None
 
     tab_edit, tab_add, tab_delete, tab_export = st.tabs(["✏️ Edit Student", "➕ Add Student", "🗑️ Remove Student", "📥 Save / Export"])
