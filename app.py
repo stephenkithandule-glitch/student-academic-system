@@ -4443,7 +4443,7 @@ elif st.session_state.user_role == "teacher":
 else:
     nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Settings", "❓ Help & Guides"]
 
-page = st.sidebar.radio("Navigation", nav_items)
+requested_page = st.query_params.get("go")  if requested_page in nav_items:     st.session_state["main_navigation"] = requested_page     del st.query_params["go"]  if "main_navigation" not in st.session_state:     st.session_state["main_navigation"] = nav_items[0]  page = st.sidebar.radio(     "Navigation",     nav_items,     key="main_navigation" )
 st.sidebar.caption(f"Signed in as: **{st.session_state.user_role.title()}**")
 
 
@@ -5179,19 +5179,28 @@ if page == "Dashboard":
 
         # --- TEACHER QUICK ACTIONS ---
         st.markdown("#### ⚡ Quick Actions")
-        qa1, qa2, qa3, qa4 = st.columns(4)
-        btn_style = """
-        <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
-            <div style="font-size: 24px;">{}</div>
-            <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
-        </div>
-        """
-        with qa1: st.markdown(btn_style.format("#3B82F6", "📝", "Enter Marks"), unsafe_allow_html=True)
-        with qa2: st.markdown(btn_style.format("#10B981", "📋", "View Class List"), unsafe_allow_html=True)
-        with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View Analytics"), unsafe_allow_html=True)
-        with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Post Assignment"), unsafe_allow_html=True)
 
-        st.markdown("<br>", unsafe_allow_html=True)
+qa1, qa2, qa3, qa4 = st.columns(4)
+
+with qa1:
+    if st.button("📝 Enter Marks", use_container_width=True):
+        st.query_params["go"] = "Academic Results"
+        st.rerun()
+
+with qa2:
+    if st.button("📋 View Class List", use_container_width=True):
+        st.query_params["go"] = "Students"
+        st.rerun()
+
+with qa3:
+    if st.button("📊 View Results", use_container_width=True):
+        st.query_params["go"] = "Academic Results"
+        st.rerun()
+
+with qa4:
+    if st.button("📚 Learning Centre", use_container_width=True):
+        st.query_params["go"] = "Learning Centre"
+        st.rerun()
 
         # --- TEACHER LIVE TIMETABLE ---
         st.markdown("---")
@@ -8742,26 +8751,34 @@ For **every term**, the app expects 3 types of columns:
         st.write("Get a ready-to-fill Excel file with all the correct column names.")
 
         if st.button("📄 Prepare Excel Template", type="primary"):
-            template_data = {
-                "name": ["JOHN MWANGI", "MARY NJERI"],
-                "stream": ["FORM 2 EAST", "FORM 1 WEST"],
-                "admission number": ["1234", "1235"],
-                "y1t1maths": [72, 68],
-                "y1t1english": [68, 74],
-                "y1t1biology": [75, 78],
-                "y1t1totals": [215, 220],
-                "y1t1_avg": [71.7, 73.3],
-                "y1t2maths": [78, 70],
-                "y1t2english": [74, 76],
-                "y1t2biology": [80, 82],
-                "y1t2totals": [232, 228],
-                "y1t2_avg": [77.3, 76.0],
-                "y2t1maths": [82, 74],
-                "y2t1english": [78, 78],
-                "y2t1biology": [85, 80],
-                "y2t1totals": [245, 232],
-                "y2t1_avg": [81.7, 77.3],
-            }
+            
+template_data = {
+    "name": ["JOHN MWANGI", "MARY NJERI"],
+    "stream": ["FORM 2 EAST", "FORM 1 WEST"],
+    "admission number": ["1234", "1235"],
+
+    # FORM 1 - TERM 1
+    "f1t1maths": [72, 68],
+    "f1t1english": [68, 74],
+    "f1t1biology": [75, 78],
+    "f1t1totals": [215, 220],
+    "f1t1_avg": [71.7, 73.3],
+
+    # FORM 1 - TERM 2
+    "f1t2maths": [78, 70],
+    "f1t2english": [74, 76],
+    "f1t2biology": [80, 82],
+    "f1t2totals": [232, 228],
+    "f1t2_avg": [77.3, 76.0],
+
+    # FORM 2 - TERM 1
+    "f2t1maths": [82, 74],
+    "f2t1english": [78, 78],
+    "f2t1biology": [85, 80],
+    "f2t1totals": [245, 232],
+    "f2t1_avg": [81.7, 77.3],
+}
+
             template_df = pd.DataFrame(template_data)
             buf = io.BytesIO()
             with pd.ExcelWriter(buf, engine="openpyxl") as writer:
