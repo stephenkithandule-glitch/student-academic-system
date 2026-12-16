@@ -8795,40 +8795,44 @@ For **every term**, the app expects 3 types of columns:
             "the app displays whatever you type."
         )
 
+        
         st.divider()
         st.markdown("### 📥 Download Excel Template")
         st.write("Get a ready-to-fill Excel file with all the correct column names.")
 
         if st.button("📄 Prepare Excel Template", type="primary"):
-            
-template_data = {
-    "name": ["JOHN MWANGI", "MARY NJERI"],
-    "stream": ["FORM 2 EAST", "FORM 1 WEST"],
-    "admission number": ["1234", "1235"],
 
-    # FORM 1 - TERM 1
-    "f1t1maths": [72, 68],
-    "f1t1english": [68, 74],
-    "f1t1biology": [75, 78],
-    "f1t1totals": [215, 220],
-    "f1t1_avg": [71.7, 73.3],
+            template_data = {
+                "name": ["JOHN MWANGI", "MARY NJERI"],
+                "stream": ["FORM 2 EAST", "FORM 1 WEST"],
+                "admission number": ["1234", "1235"],
 
-    # FORM 1 - TERM 2
-    "f1t2maths": [78, 70],
-    "f1t2english": [74, 76],
-    "f1t2biology": [80, 82],
-    "f1t2totals": [232, 228],
-    "f1t2_avg": [77.3, 76.0],
+                # FORM 1 - TERM 1
+                "f1t1maths": [72, 68],
+                "f1t1english": [68, 74],
+                "f1t1biology": [75, 78],
+                "f1t1totals": [215, 220],
+                "f1t1_avg": [71.7, 73.3],
 
-    # FORM 2 - TERM 1
-    "f2t1maths": [82, 74],
-    "f2t1english": [78, 78],
-    "f2t1biology": [85, 80],
-    "f2t1totals": [245, 232],
-    "f2t1_avg": [81.7, 77.3],
-}
+                # FORM 1 - TERM 2
+                "f1t2maths": [78, 70],
+                "f1t2english": [74, 76],
+                "f1t2biology": [80, 82],
+                "f1t2totals": [232, 228],
+                "f1t2_avg": [77.3, 76.0],
+
+                # FORM 2 - TERM 1
+                "f2t1maths": [82, 74],
+                "f2t1english": [78, 78],
+                "f2t1biology": [85, 80],
+                "f2t1totals": [245, 232],
+                "f2t1_avg": [81.7, 77.3],
+            }
 
             template_df = pd.DataFrame(template_data)
+
+            # Continue with your existing Excel generation and download code here.
+
             buf = io.BytesIO()
             with pd.ExcelWriter(buf, engine="openpyxl") as writer:
                 template_df.to_excel(writer, index=False, sheet_name="Student Results")
