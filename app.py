@@ -5174,14 +5174,14 @@ elif page == "Student Records":
     working = raw_df.copy()
     _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
 # Exclude admission-number-like columns from being treated as subjects
- admission_like = [
+     admission_like = [
         c for c in df.columns
         if any(k in str(c).lower() for k in [
             "admission", "adm", "student id", "student_id",
             "index", "reg no", "registration"
         ])
     ]
-    exclude = set([name_col, stream_col] + admission_like)
+exclude = set([name_col, stream_col] + admission_like)
 
 subjects = [
     c for c in df.columns
