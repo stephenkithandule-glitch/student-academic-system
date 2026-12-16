@@ -3336,7 +3336,7 @@ def prepare_data(raw_df, selected_term):
     # RETURN DATA TO THE APPLICATION
     # --------------------------------------------------------
 
-    return {
+        return {
         "df": df,
         "name_col": name_col,
         "stream_col": stream_col,
@@ -3345,7 +3345,7 @@ def prepare_data(raw_df, selected_term):
         "target_rank_col": target,
         "subject_cols": subjects,
         "analysis_term": selected_term,
-        "analysis_term_label": format_term_label(selected_term),
+        "analysis_term_label": str(selected_term).upper(),
     }
 
 
