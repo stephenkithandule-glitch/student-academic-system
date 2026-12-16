@@ -1418,19 +1418,23 @@ def void_fee_payment(payment_id, username, reason):
 
 
 def get_current_term():
-    """Return the current academic term (like 'y3t1')."""
-    # Try to detect from the academic year + current_term setting
-    year_str = str(st.session_state.get("academic_year", "2026"))
-    term_setting = st.session_state.get("current_term", "Term 3")
-
-    # Extract year number from academic_year: "2026" → 1, "2027" → 2, etc.
-    # Default to year 1
+    # try data first
     try:
-        # Look at the Excel data terms — pick the latest one
         if st.session_state.get("data") is not None:
             terms = st.session_state.data["target_terms"]
             if terms:
-                return terms[-1]  # latest term in the data
+                return terms[-1]
+    except Exception:
+        pass
+
+    term_setting = st.session_state.get("current_term", "Term 3")
+    term_num = 1
+    if "Term 2" in term_setting:
+        term_num = 2
+    elif "Term 3" in term_setting:
+        term_num = 3
+
+    return f"f1t{term_num}"     # was: f"y1t{term_num}"
     except Exception:
         pass
 
@@ -5337,33 +5341,38 @@ elif page == "Academic Results":
         st.warning("Please upload and load data first.")
         st.stop()
 
-    # --- CHECK TEACHER ROLE ---
+    # Defaults (so variables always exist)
     is_class_teacher = False
     assigned_class = None
     my_subjects = []
 
     if st.session_state.user_role == "teacher":
         try:
-            user_rec = supabase.table("users").select("teacher_type, assigned_class, student_name").eq("username", st.session_state.username).execute().data
+            user_rec = supabase.table("users").select(
+                "teacher_type, assigned_class, student_name"
+            ).eq("username", st.session_state.username).execute().data
             if user_rec:
                 is_class_teacher = user_rec[0].get("teacher_type") == "class_teacher"
                 assigned_class = user_rec[0].get("assigned_class")
         except Exception:
             pass
 
-        # Get subjects the teacher teaches from tt_teachers
         try:
-            tt_t = supabase.table("tt_teachers").select("subjects_taught").eq("full_name", st.session_state.get("student_name", "")).execute().data
+            tt_t = supabase.table("tt_teachers").select("subjects_taught").eq(
+                "full_name", st.session_state.get("student_name", "")
+            ).execute().data
             if tt_t and tt_t[0].get("subjects_taught"):
-                my_subjects = [s.strip() for s in tt_t[0]["subjects_taught"].split(",") if s.strip()]
+                my_subjects = [
+                    s.strip() for s in tt_t[0]["subjects_taught"].split(",") if s.strip()
+                ]
         except Exception:
             pass
 
     data = st.session_state.data
     df = data["df"]
 
-    # --- CLASS TEACHER: READ-ONLY REVIEW ---
-if is_class_teacher and assigned_class:
+    if is_class_teacher and assigned_class:
+        
     st.subheader(f"📊 Class Review — {assigned_class}")
     st.info("You are a Class Teacher. You can view all subjects for your class but cannot edit marks.")
     
