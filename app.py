@@ -4401,12 +4401,12 @@ if uploaded:
         raw = pd.read_excel(uploaded)
         _, _, _, detected_terms, _ = detect_columns(raw)
         if detected_terms:
-selected_term = st.sidebar.selectbox(
-    "Select Academic Term",
-    detected_terms,
-    index=len(detected_terms) - 1,
-    format_func=format_term_label
-)
+            selected_term = st.sidebar.selectbox(
+                "Select Academic Term",
+                detected_terms,
+                index=len(detected_terms) - 1,
+                format_func=format_term_label
+            )
             
             if st.sidebar.button("Load / Analyse Results", type="primary", use_container_width=True):
                 st.session_state.raw_data = raw.copy()
