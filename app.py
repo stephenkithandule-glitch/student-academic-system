@@ -1434,19 +1434,9 @@ def get_current_term():
     elif "Term 3" in term_setting:
         term_num = 3
 
-    return f"f1t{term_num}"     # was: f"y1t{term_num}"
-        except Exception:
-            pass
+    return f"f1t{term_num}"
 
-    # Fallback: extract from current_term setting
-    term_num = 1
-    if "Term 2" in term_setting:
-        term_num = 2
-    elif "Term 3" in term_setting:
-        term_num = 3
 
-    # Assume year 1 by default (most common for first-time use)
-    return f"y1t{term_num}"
 def get_allocated_ledger(student_name, stream):
     """
     Return term-by-term breakdown with payments allocated to earliest unpaid terms.
