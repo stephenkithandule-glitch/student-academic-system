@@ -6667,6 +6667,34 @@ elif page == "Academic Results":
     # TERM AND EXISTING MARKS
     # --------------------------------------------------------
     # TEMPORARY: Replace with the school's active examination setting term = "y2t1"
+    # --------------------------------------------------------
+# DETERMINE TERM FROM SELECTED CLASS AND SCHOOL SETTINGS
+# --------------------------------------------------------
+import re
+
+form_match = re.search(
+    r"Form\s*(\d+)",
+    selected_class,
+    re.IGNORECASE
+)
+
+if not form_match:
+    st.error(f"Cannot determine form from class: {selected_class}")
+    st.stop()
+
+form_number = form_match.group(1)
+
+current_term = st.session_state.get("current_term", "Term 1")
+
+term_match = re.search(r"(\d+)", str(current_term))
+
+if not term_match:
+    st.error("The current school term is not configured correctly.")
+    st.stop()
+
+term_number = term_match.group(1)
+
+term = f"f{form_number}t{term_number}"
 
     st.markdown(
         f"**{selected_subject} — {selected_class} — {term.upper()}**"
