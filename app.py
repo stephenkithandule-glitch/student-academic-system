@@ -1338,117 +1338,383 @@ def process_master_teacher_upload(uploaded_file):
         "errors": errors,
         "warnings": warnings
     }
+
 def process_master_student_upload(df):
     created = []
     errors = []
-    
-    try:
-        existing = supabase.table("users").select("username").execute().data or []
-        taken_usernames = {r["username"] for r in existing}
-    except Exception:
-        taken_usernames = set()
 
+    # ---------------------------------------------------------
+    # 1. NORMALIZE EXCEL HEADINGS
+    # This accepts headings with extra spaces or punctuation.
+    # ---------------------------------------------------------
+    import re
+
+    def normalize_header(value):
+        return re.sub(r"[^a-z0-9]", "", str(value).lower())
+
+    column_map = {
+        normalize_header(col): col
+        for col in df.columns
+    }
+
+    required_columns = {
+        "admissionno": "Admission No",
+        "studentname": "Student Name",
+        "classstream": "Class/Stream",
+        "parentname": "Parent Name",
+        "parentphone": "Parent Phone",
+        "parentemail": "Parent Email"
+    }
+
+    missing_columns = [
+        label
+        for key, label in required_columns.items()
+        if key not in column_map
+    ]
+
+    if missing_columns:
+        return {
+            "created": [],
+            "errors": [
+                "Missing Excel columns: " + ", ".join(missing_columns)
+            ]
+        }
+
+    # ---------------------------------------------------------
+    # 2. SAFE VALUE CLEANING
+    # ---------------------------------------------------------
+    def clean_value(value):
+        if value is None or pd.isna(value):
+            return ""
+
+        value = str(value).strip()
+
+        if value.lower() in ("nan", "none", "null"):
+            return ""
+
+        # Remove .0 accidentally added to numeric Excel IDs.
+        if value.endswith(".0") and value[:-2].isdigit():
+            value = value[:-2]
+
+        return value
+
+    def clean_phone(value):
+        phone = clean_value(value)
+        phone = re.sub(r"[\s\-+]", "", phone)
+
+        # Restore a missing leading zero if Excel stored
+        # a Kenyan mobile number as a 9-digit number.
+        if len(phone) == 9 and phone.isdigit():
+            phone = "0" + phone
+
+        return phone
+
+    # ---------------------------------------------------------
+    # 3. LOAD EXISTING ACCOUNTS
+    # Never assume the table is empty if a query fails.
+    # ---------------------------------------------------------
+    try:
+        existing_users = (
+            supabase.table("users")
+            .select("username,role")
+            .execute()
+            .data or []
+        )
+
+        user_map = {
+            str(user["username"]): user.get("role")
+            for user in existing_users
+        }
+
+    except Exception as e:
+        return {
+            "created": [],
+            "errors": [
+                "Could not verify existing user accounts. "
+                "No accounts were changed. Error: " + str(e)
+            ]
+        }
+
+    # ---------------------------------------------------------
+    # 4. PROCESS EACH STUDENT
+    # ---------------------------------------------------------
     for idx, row in df.iterrows():
+
         try:
-            adm_no = str(row.get("Admission No", "")).strip()
-            student_name = str(row.get("Student Name", "")).strip()
-            stream = str(row.get("Class/Stream", "")).strip()
-            parent_name = str(row.get("Parent Name", "")).strip()
-            parent_phone = str(row.get("Parent Phone", "")).strip()
-            
-            if not student_name or student_name.lower() == "nan":
+            admission_no = clean_value(
+                row[column_map["admissionno"]]
+            )
+
+            student_name = clean_value(
+                row[column_map["studentname"]]
+            )
+
+            class_name = clean_value(
+                row[column_map["classstream"]]
+            )
+
+            parent_name = clean_value(
+                row[column_map["parentname"]]
+            )
+
+            parent_phone = clean_phone(
+                row[column_map["parentphone"]]
+            )
+
+            parent_email = clean_value(
+                row[column_map["parentemail"]]
+            ).lower()
+
+            class_name = " ".join(class_name.split()).title()
+
+            # Admission number is essential for reliable identity.
+            if not admission_no:
+                errors.append(
+                    f"Row {idx + 2}: Admission No is missing."
+                )
                 continue
-                
-            student_username = adm_no if adm_no and adm_no.lower() != "nan" else _generate_username(student_name, taken_usernames)
-            student_password = _generate_password()
-            
-            supabase.table("users").upsert({
-                "username": student_username,
-                "password": hash_password(student_password),
-                "role": "student",
-                "student_name": student_name
-            }, on_conflict="username").execute()
-            
-            supabase.table("students").upsert({
-                "username": student_username,
-                "student_full_name": student_name,
-                "class_name": stream,   # <-- ADD THIS
-                "created_at": datetime.now().isoformat()
-            }, on_conflict="username").execute()
-            
-            created.append({
-                "Name": student_name,
-                "Username": student_username,
-                "Password": student_password,
-                "Role": "Student"
-            })
-            
-            if parent_name and parent_name.lower() != "nan":
-                parent_username = parent_phone if parent_phone and parent_phone.lower() != "nan" else _generate_username(parent_name, taken_usernames)
-                parent_password = _generate_password()
-                
-                supabase.table("users").upsert({
-                    "username": parent_username,
-                    "password": hash_password(parent_password),
-                    "role": "parent",
+
+            if not student_name:
+                errors.append(
+                    f"Row {idx + 2}: Student Name is missing."
+                )
+                continue
+
+            if not class_name:
+                errors.append(
+                    f"Row {idx + 2}: Class/Stream is missing."
+                )
+                continue
+
+            # -------------------------------------------------
+            # 5. CREATE STUDENT ACCOUNT ONLY IF NEW
+            # -------------------------------------------------
+            student_username = admission_no
+            student_role = user_map.get(student_username)
+
+            if student_username in user_map:
+
+                if student_role != "student":
+                    errors.append(
+                        f"Row {idx + 2}: Username "
+                        f"{student_username} already belongs to "
+                        f"another account role ({student_role}). "
+                        "Student account was not modified."
+                    )
+                    continue
+
+                # Update name only. Preserve existing password.
+                supabase.table("users").update({
                     "student_name": student_name
-                }, on_conflict="username").execute()
-                
-                supabase.table("parents").upsert({
-                    "username": parent_username,
-                    "parent_name": parent_name,
-                    "child_names": student_name,
-                    "created_at": datetime.now().isoformat()
-                }, on_conflict="username").execute()
-                
+                }).eq(
+                    "username", student_username
+                ).execute()
+
+            else:
+                student_password = _generate_password()
+
+                supabase.table("users").insert({
+                    "username": student_username,
+                    "password": hash_password(student_password),
+                    "role": "student",
+                    "student_name": student_name
+                }).execute()
+
+                user_map[student_username] = "student"
+
                 created.append({
-                    "Name": parent_name,
-                    "Username": parent_username,
-                    "Password": parent_password,
-                    "Role": "Parent"
+                    "Name": student_name,
+                    "Username": student_username,
+                    "Password": student_password,
+                    "Role": "Student"
                 })
-                
+
+            # -------------------------------------------------
+            # 6. CREATE OR UPDATE CENTRAL STUDENT REGISTRY
+            # -------------------------------------------------
+            student_record = (
+                supabase.table("students")
+                .select("id")
+                .eq("username", student_username)
+                .limit(1)
+                .execute()
+                .data or []
+            )
+
+            if student_record:
+                student_id = student_record[0]["id"]
+
+                supabase.table("students").update({
+                    "student_full_name": student_name,
+                    "class_name": class_name
+                }).eq(
+                    "id", student_id
+                ).execute()
+
+            else:
+                inserted_student = (
+                    supabase.table("students")
+                    .insert({
+                        "username": student_username,
+                        "student_full_name": student_name,
+                        "class_name": class_name,
+                        "created_at": datetime.now().isoformat()
+                    })
+                    .execute()
+                    .data or []
+                )
+
+                if not inserted_student:
+                    raise Exception(
+                        "Student registry record could not be created."
+                    )
+
+                student_id = inserted_student[0]["id"]
+
+            # -------------------------------------------------
+            # 7. PROCESS PARENT/GUARDIAN
+            # -------------------------------------------------
+            if parent_name:
+
+                # Phone is the preferred parent username.
+                # Email is the fallback stable identifier.
+                parent_username = (
+                    parent_phone
+                    if parent_phone
+                    else parent_email
+                )
+
+                if not parent_username:
+                    errors.append(
+                        f"Row {idx + 2}: {student_name} was registered, "
+                        "but the parent has neither a phone number "
+                        "nor an email. Parent account was not created."
+                    )
+                    continue
+
+                parent_role = user_map.get(parent_username)
+
+                if parent_username in user_map:
+
+                    if parent_role != "parent":
+                        errors.append(
+                            f"Row {idx + 2}: Parent username "
+                            f"{parent_username} already belongs to "
+                            f"another account role ({parent_role}). "
+                            "Parent account was not modified."
+                        )
+                        continue
+
+                else:
+                    parent_password = _generate_password()
+
+                    supabase.table("users").insert({
+                        "username": parent_username,
+                        "password": hash_password(parent_password),
+                        "role": "parent",
+                        "student_name": student_name
+                    }).execute()
+
+                    user_map[parent_username] = "parent"
+
+                    created.append({
+                        "Name": parent_name,
+                        "Username": parent_username,
+                        "Password": parent_password,
+                        "Role": "Parent"
+                    })
+
+                # ---------------------------------------------
+                # 8. CREATE OR UPDATE PARENT PROFILE
+                # ---------------------------------------------
+                parent_record = (
+                    supabase.table("parents")
+                    .select("id,child_names")
+                    .eq("username", parent_username)
+                    .limit(1)
+                    .execute()
+                    .data or []
+                )
+
+                if parent_record:
+
+                    parent_id = parent_record[0]["id"]
+
+                    old_children = clean_value(
+                        parent_record[0].get("child_names")
+                    )
+
+                    child_list = [
+                        name.strip()
+                        for name in old_children.split(",")
+                        if name.strip()
+                    ]
+
+                    if student_name not in child_list:
+                        child_list.append(student_name)
+
+                    supabase.table("parents").update({
+                        "parent_name": parent_name,
+                        "parent_phone": parent_phone or None,
+                        "parent_email": parent_email or None,
+                        "child_names": ", ".join(child_list)
+                    }).eq(
+                        "id", parent_id
+                    ).execute()
+
+                else:
+
+                    inserted_parent = (
+                        supabase.table("parents")
+                        .insert({
+                            "username": parent_username,
+                            "parent_name": parent_name,
+                            "parent_phone": parent_phone or None,
+                            "parent_email": parent_email or None,
+                            "child_names": student_name,
+                            "created_at": datetime.now().isoformat()
+                        })
+                        .execute()
+                        .data or []
+                    )
+
+                    if not inserted_parent:
+                        raise Exception(
+                            "Parent profile could not be created."
+                        )
+
+                    parent_id = inserted_parent[0]["id"]
+
+                # ---------------------------------------------
+                # 9. LINK PARENT TO STUDENT USING UUIDs
+                # ---------------------------------------------
+                existing_link = (
+                    supabase.table("student_parent_links")
+                    .select("id")
+                    .eq("student_id", student_id)
+                    .eq("parent_id", parent_id)
+                    .limit(1)
+                    .execute()
+                    .data or []
+                )
+
+                if not existing_link:
+                    supabase.table("student_parent_links").insert({
+                        "student_id": student_id,
+                        "parent_id": parent_id,
+                        "relationship": "Parent/Guardian",
+                        "is_primary": True
+                    }).execute()
+
         except Exception as e:
-            errors.append(f"Row {idx+2}: {str(e)}")
-            
-    return {"created": created, "errors": errors}
+            errors.append(
+                f"Row {idx + 2}: {str(e)}"
+            )
 
-def generate_credentials_excel(created_list):
-    if not created_list:
-        return b""
-    df = pd.DataFrame(created_list)
-    buffer = io.BytesIO()
-    with pd.ExcelWriter(buffer, engine='xlsxwriter') as writer:
-        df.to_excel(writer, index=False, sheet_name='Credentials')
-    return buffer.getvalue()
-def create_or_update_teacher(username, full_name, password):
-    hashed = hash_password(password)
-    existing = supabase.table("users").select("username").eq("username", username).execute()
-    if existing.data:
-        supabase.table("users").update({
-            "password": hashed, "role": "teacher",
-            "student_name": full_name
-        }).eq("username", username).execute()
-    else:
-        supabase.table("users").insert({
-            "username": username, "password": hashed,
-            "role": "teacher", "student_name": full_name
-        }).execute()
-
-
-def get_teachers():
-    try:
-        result = supabase.table("users").select("username,student_name").eq("role", "teacher").order("username").execute()
-        return result.data or []
-    except Exception:
-        return []
-
-
-def delete_teacher(username):
-    try:
-        supabase.table("users").delete().eq("username", username).eq("role", "teacher").execute()
-    except Exception:
-        pass
+    return {
+        "created": created,
+        "errors": errors
+    }
 
 
 # ============================================================
