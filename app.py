@@ -6661,25 +6661,12 @@ elif page == "Academic Results":
     ).reset_index(drop=True)
 
     # --------------------------------------------------------
-    # IDENTIFY SUBJECT COLUMN
-    # --------------------------------------------------------
-    subject_col = None
-
-    for c in data["subject_cols"]:
-        if clean_label(c).lower() == selected_subject.lower():
-            subject_col = c
-            break
-
-    if subject_col is None:
-        st.error(
-            f"Subject '{selected_subject}' was not found in the results data."
-        )
-        st.stop()
+    
 
     # --------------------------------------------------------
     # TERM AND EXISTING MARKS
     # --------------------------------------------------------
-    term = data.get("analysis_term", "y3t1")
+    # TEMPORARY: Replace with the school's active examination setting term = "y2t1"
 
     st.markdown(
         f"**{selected_subject} — {selected_class} — {term.upper()}**"
@@ -6705,32 +6692,57 @@ elif page == "Academic Results":
         st.error(f"Could not retrieve existing marks: {e}")
         st.stop()
 
+        # --------------------------------------------------------
+    # CONTINUOUS CLASS MARKS REGISTER
     # --------------------------------------------------------
-    # ENTER STUDENT MARKS
-    # --------------------------------------------------------
-    marks_input = {}
+    st.markdown("### Class Marks Register")
+
+    register_rows = []
 
     for _, srow in class_df.iterrows():
+        adm = str(srow["admission_number"]).strip()
 
-        student_name = srow["student_name"]
-        adm = srow["admission_number"]
-    
-        if (
-            adm in existing_marks
-            and existing_marks[adm].get("mark") is not None
-        ):
-            current = float(existing_marks[adm]["mark"])
-        else:
-            current = 0.0
-    
-        marks_input[adm] = st.number_input(
-            f"{student_name} ({adm})",
-            min_value=0.0,
-            max_value=100.0,
-            value=current,
-            step=1.0,
-            key=f"mark_{adm}_{selected_subject}_{term}"
-        )
+        previous = existing_marks.get(adm, {})
+        current_mark = previous.get("mark")
+
+        register_rows.append({
+            "Admission No.": adm,
+            "Student Name": srow["student_name"],
+            "Marks": float(current_mark) if current_mark is not None else 0.0
+        })
+
+    register_df = pd.DataFrame(register_rows)
+
+    edited_register = st.data_editor(
+        register_df,
+        use_container_width=True,
+        hide_index=True,
+        num_rows="fixed",
+        disabled=["Admission No.", "Student Name"],
+        column_config={
+            "Admission No.": st.column_config.TextColumn(
+                "Admission No."
+            ),
+            "Student Name": st.column_config.TextColumn(
+                "Student Name"
+            ),
+            "Marks": st.column_config.NumberColumn(
+                "Marks (out of 100)",
+                min_value=0,
+                max_value=100,
+                step=1,
+                format="%.0f"
+            )
+        },
+        key=f"marks_register_{selected_class}_{selected_subject}_{term}"
+    )
+
+    # Convert the edited register into the dictionary
+    # expected by the existing save function.
+    marks_input = {
+        str(row["Admission No."]): float(row["Marks"])
+        for _, row in edited_register.iterrows()
+    }
 
     # --------------------------------------------------------
     # SAVE AND SUBMIT BUTTONS
@@ -9782,9 +9794,9 @@ For **every term**, the app expects 3 types of columns:
         st.markdown("### 3️⃣ Example header row")
         st.code(
             "name | stream | admission number | "
-            "y1t1maths | y1t1english | y1t1biology | y1t1totals | y1t1_avg | "
-            "y1t2maths | y1t2english | y1t2biology | y1t2totals | y1t2_avg | "
-            "y2t1maths | y2t1english | y2t1biology | y2t1totals | y2t1_avg",
+            "f1t1maths | f1t1english | f1t1biology | f1t1totals | f1t1_avg | "
+            "f1t2maths | f1t2english | f1t2biology | f1t2totals | f1t2_avg | "
+            "f2t1maths | f2t1english | f2t1biology | f2t1totals | f2t1_avg",
             language="text"
         )
 
@@ -9837,6 +9849,8 @@ For **every term**, the app expects 3 types of columns:
             }
 
             template_df = pd.DataFrame(template_data)
+            st.write("DEBUG: Generated Excel columns")
+            st.write(template_df.columns.tolist())
 
             # Continue with your existing Excel generation and download code here.
 
