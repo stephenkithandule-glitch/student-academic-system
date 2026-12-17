@@ -6226,22 +6226,47 @@ st.subheader("📝 Enter Marks")
 st.caption("Select a class and subject, enter marks, then submit for approval.")
 
 
-        # --- SUBJECT TEACHER: EDITABLE MARK ENTRY ---
-    st.subheader("📝 Enter Marks")
-    st.caption("Select a class and subject, enter marks, then submit for approval.")
+        # ============================================================
+# SUBJECT TEACHER: EDITABLE MARK ENTRY
+# ============================================================
+st.subheader("📝 Enter Marks")
+st.caption("Select a class and subject, enter marks, then submit for approval.")
 
-    # Get this teacher's assignments from timetable
-    try:
-        tt_t = supabase.table("tt_teachers").select("id, subjects_taught").eq("full_name", st.session_state.get("student_name", "")).execute().data
-        teacher_tt_id = tt_t[0]["id"] if tt_t else None
-        assignments = supabase.table("tt_class_teacher").select("class_name, subject_name").eq("teacher_id", teacher_tt_id).execute().data or []
-    except Exception:
+# Get this teacher's assignments from timetable
+try:
+    tt_t = (
+        supabase.table("tt_teachers")
+        .select("id, subjects_taught")
+        .eq("full_name", st.session_state.get("student_name", ""))
+        .execute()
+        .data
+    )
+
+    teacher_tt_id = tt_t[0]["id"] if tt_t else None
+
+    if teacher_tt_id:
+        assignments = (
+            supabase.table("tt_class_teacher")
+            .select("class_name, subject_name")
+            .eq("teacher_id", teacher_tt_id)
+            .execute()
+            .data or []
+        )
+    else:
         assignments = []
 
-    my_classes = sorted(set(a["class_name"] for a in assignments if a.get("class_name")))
-    classes = my_classes if my_classes else sorted(df[data["stream_col"]].astype(str).unique().tolist())
-    selected_class = st.selectbox("Select Class", classes)
-    selected_subject = st.selectbox("Select Subject", subject_options)
+except Exception:
+    assignments = []
+
+my_classes = sorted(
+    set(a["class_name"] for a in assignments if a.get("class_name"))
+)
+
+classes = (
+    my_classes
+    if my_classes
+    else sorted(df[data["stream_col"]].astype(str).unique().tolist())
+)
     
     # Get students in this class from the students table
     try:
