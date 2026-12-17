@@ -6636,32 +6636,29 @@ elif page == "Academic Results":
         st.error(f"Could not retrieve students: {e}")
         st.stop()
 
-    if "admission_col" in data and allowed_usernames:
-
-        class_df = df[
-            df[data["admission_col"]]
-            .astype(str)
-            .str.strip()
-            .isin(allowed_usernames)
-        ]
-
-    elif "stream_col" in data:
-
-        class_df = df[
-            df[data["stream_col"]]
-            .astype(str)
-            .str.strip()
-            .str.lower()
-            == str(selected_class).strip().lower()
-        ]
-
-    else:
-        st.error("Cannot identify the student class column in results.")
+        # --------------------------------------------------------
+    # BUILD CLASS LIST FROM THE MASTER STUDENT REGISTRY
+    # --------------------------------------------------------
+    if not students_in_class:
+        st.warning(
+            f"No students are registered in {selected_class} "
+            "in the Student Master Registry."
+        )
         st.stop()
 
-    if class_df.empty:
-        st.warning(f"No students found in {selected_class}.")
-        st.stop()
+    class_df = pd.DataFrame(students_in_class)
+
+    class_df["admission_number"] = (
+        class_df["username"].astype(str).str.strip()
+    )
+
+    class_df["student_name"] = (
+        class_df["student_full_name"].fillna("Unknown Student").astype(str)
+    )
+
+    class_df = class_df.sort_values(
+        by="student_name"
+    ).reset_index(drop=True)
 
     # --------------------------------------------------------
     # IDENTIFY SUBJECT COLUMN
@@ -6715,35 +6712,25 @@ elif page == "Academic Results":
 
     for _, srow in class_df.iterrows():
 
-        student_name = str(srow[data["name_col"]])
+    student_name = srow["student_name"]
+    adm = srow["admission_number"]
 
-        adm = (
-            str(srow[data["admission_col"]]).strip()
-            if "admission_col" in data
-            else student_name
-        )
+    if (
+        adm in existing_marks
+        and existing_marks[adm].get("mark") is not None
+    ):
+        current = float(existing_marks[adm]["mark"])
+    else:
+        current = 0.0
 
-        if (
-            adm in existing_marks
-            and existing_marks[adm].get("mark") is not None
-        ):
-            current = float(existing_marks[adm]["mark"])
-
-        else:
-            current = (
-                float(srow[subject_col])
-                if pd.notna(srow[subject_col])
-                else 0.0
-            )
-
-        marks_input[adm] = st.number_input(
-            f"{student_name} ({adm})",
-            min_value=0.0,
-            max_value=100.0,
-            value=current,
-            step=1.0,
-            key=f"mark_{adm}_{selected_subject}_{term}"
-        )
+    marks_input[adm] = st.number_input(
+        f"{student_name} ({adm})",
+        min_value=0.0,
+        max_value=100.0,
+        value=current,
+        step=1.0,
+        key=f"mark_{adm}_{selected_subject}_{term}"
+    )
 
     # --------------------------------------------------------
     # SAVE AND SUBMIT BUTTONS
