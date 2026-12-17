@@ -97,23 +97,32 @@ DEFAULT_SCHOOL = "EXCELLENCE SECONDARY SCHOOL"
 import re as _re_module
 
 def detect_terms_from_columns(columns):
-    """Scan columns and return a sorted list of unique terms like ['y1t1','y1t2','y2t3','y3t1',...]."""
-    pattern = _re_module.compile(r"^(y\d+t\d+)")
-    found = set()
-    for col in columns:
-        col_lower = str(col).lower().strip()
-        match = pattern.match(col_lower)
-        if match:
-            found.add(match.group(1))
-    # Sort: first by year, then by term
-    def sort_key(t):
-        m = _re_module.match(r"y(\d+)t(\d+)", t)
-        if m:
-            return (int(m.group(1)), int(m.group(2)))
-        return (0, 0)
-    return sorted(found, key=sort_key)
+    return detect_high_school_terms(columns)
 
-TERMS = ["y1t1", "y1t2", "y1t3", "y2t1", "y2t2", "y2t3"]  # fallback default
+
+def detect_high_school_terms(columns):
+    found = set()
+
+    pattern = re.compile(
+        r"^[yf]([1-4])t([1-3])_?avg$",
+        re.IGNORECASE
+    )
+
+    for column in columns:
+        match = pattern.fullmatch(str(column).strip().lower())
+
+        if match:
+            found.add(
+                f"f{match.group(1)}t{match.group(2)}"
+            )
+
+    return sorted(
+        found,
+        key=lambda x: (
+            int(re.search(r"f(\d+)", x).group(1)),
+            int(re.search(r"t(\d+)", x).group(1))
+        )
+    )
 
 
 # ============================================================
@@ -766,7 +775,19 @@ def process_master_teacher_upload(uploaded_file):
         try:
             teacher_id = str(row.get("Teacher ID", "")).strip()
             full_name = str(row.get("Teacher Name", "")).strip()
-            subjects_raw = str(row.get("Subject", "")).strip() # e.g. "Maths, Physics"
+            subjects_raw = str(row.get("Subject", "")).strip()
+            
+            # --- NEW: read Role and Assigned Class ---
+            role_raw = str(row.get("Role", "subject_teacher")).strip().lower()
+            assigned_class = str(row.get("Assigned Class", "")).strip()
+            
+            # Normalize role: only class_teacher or subject_teacher allowed
+            if role_raw not in ["class_teacher", "subject_teacher"]:
+                role_raw = "subject_teacher"
+            
+            # If Assigned Class is "nan" or empty, set to None
+            if assigned_class.lower() in ["nan", "none", "n/a", ""]:
+                assigned_class = None
             
             if not full_name or full_name.lower() == "nan":
                 continue
@@ -781,7 +802,8 @@ def process_master_teacher_upload(uploaded_file):
                 "password": hashed_pw,
                 "role": "teacher",
                 "student_name": full_name,
-                "teacher_type": "subject_teacher" 
+                "teacher_type": role_raw,
+                "assigned_class": assigned_class if role_raw == "class_teacher" else None
             }, on_conflict="username").execute()
             
             # Save to tt_teachers table
@@ -906,6 +928,7 @@ def process_master_student_upload(df):
             supabase.table("students").upsert({
                 "username": student_username,
                 "student_full_name": student_name,
+                "class_name": stream,   # <-- ADD THIS
                 "created_at": datetime.now().isoformat()
             }, on_conflict="username").execute()
             
@@ -1404,31 +1427,25 @@ def void_fee_payment(payment_id, username, reason):
 
 
 def get_current_term():
-    """Return the current academic term (like 'y3t1')."""
-    # Try to detect from the academic year + current_term setting
-    year_str = str(st.session_state.get("academic_year", "2026"))
-    term_setting = st.session_state.get("current_term", "Term 3")
-
-    # Extract year number from academic_year: "2026" → 1, "2027" → 2, etc.
-    # Default to year 1
+    # try data first
     try:
-        # Look at the Excel data terms — pick the latest one
         if st.session_state.get("data") is not None:
             terms = st.session_state.data["target_terms"]
             if terms:
-                return terms[-1]  # latest term in the data
+                return terms[-1]
     except Exception:
         pass
 
-    # Fallback: extract from current_term setting
+    term_setting = st.session_state.get("current_term", "Term 3")
     term_num = 1
     if "Term 2" in term_setting:
         term_num = 2
     elif "Term 3" in term_setting:
         term_num = 3
 
-    # Assume year 1 by default (most common for first-time use)
-    return f"y1t{term_num}"
+    return f"f1t{term_num}"
+
+
 def get_allocated_ledger(student_name, stream):
     """
     Return term-by-term breakdown with payments allocated to earliest unpaid terms.
@@ -2942,122 +2959,326 @@ def generate_receipt_pdf(payment_row, school_name, balance_before, balance_after
     doc.build(story, onFirstPage=draw_watermark, onLaterPages=draw_watermark)
     buf.seek(0)
     return buf
+
+
 # ============================================================
-# DATA PREPARATION
+# HIGH SCHOOL DATA PROCESSING - FORMS 1 TO 4
 # ============================================================
 
+def normalize_academic_term(value):
+    """Convert y2t1 or f2t1 to the standard school identifier f2t1."""
+    value = str(value).strip().lower()
+    match = re.fullmatch(r"[yf](\d+)t(\d+)", value)
+
+    if not match:
+        return value
+
+    form_no, term_no = map(int, match.groups())
+
+    if not (1 <= form_no <= 4 and 1 <= term_no <= 3):
+        return value
+
+    return f"f{form_no}t{term_no}"
+
+
+def format_term_label(value):
+    """Display f2t1 as Form 2 - Term 1."""
+    term = normalize_academic_term(value)
+    match = re.fullmatch(r"f(\d+)t(\d+)", term)
+
+    if not match:
+        return str(value)
+
+    return f"Form {match.group(1)} - Term {match.group(2)}"
+
+
 def clean_label(value):
-    value = str(value)
-    for term in TERMS:
-        if value.lower().startswith(term):
-            remainder = value[len(term):].strip()
-            return remainder.replace("_", " ").replace("-", " ").title() or term.upper()
-    return value.replace("_", " ").replace("-", " ").title()
+    value = str(value).strip()
+    value = re.sub(
+        r"^[yf]\d+t\d+",
+        "",
+        value,
+        flags=re.IGNORECASE
+    )
+    value = value.strip("_- ").replace("_", " ").replace("-", " ")
+    return value.title() if value else str(value).upper()
 
 
 def detect_terms_from_columns(columns):
-    """Scan columns and return a sorted list of unique terms like ['y1t1','y1t2','y2t3','y3t1',...]."""
-    pattern = re.compile(r"^(y\d+t\d+)")
+    """
+    Detect genuine term-average columns only.
+
+    Accepted:
+        f1t1_avg, f1t2_avg, f2t1_avg
+        y1t1avg, y2t1avg
+
+    Rejected:
+        y1t1+t2+t3
+        f1t1totals
+        f2t1_avg.1
+    """
     found = set()
-    for col in columns:
-        col_lower = str(col).lower().strip()
-        match = pattern.match(col_lower)
+
+    pattern = re.compile(
+        r"^([yf])([1-4])t([1-3])_?avg$",
+        re.IGNORECASE
+    )
+
+    for column in columns:
+        name = str(column).strip().lower()
+        match = pattern.fullmatch(name)
+
         if match:
-            found.add(match.group(1))
+            form_no = int(match.group(2))
+            term_no = int(match.group(3))
+            found.add(f"f{form_no}t{term_no}")
 
-    def sort_key(t):
-        m = re.match(r"y(\d+)t(\d+)", t)
-        if m:
-            return (int(m.group(1)), int(m.group(2)))
-        return (0, 0)
-
-    return sorted(found, key=sort_key)
+    return sorted(
+        found,
+        key=lambda x: (
+            int(re.search(r"f(\d+)", x).group(1)),
+            int(re.search(r"t(\d+)", x).group(1))
+        )
+    )
 
 
 def detect_columns(raw_df):
     df = raw_df.copy()
-    df.columns = df.columns.astype(str).str.strip().str.lower()
 
-    name_col = next((c for c in df.columns if "name" in c), None)
+    df.columns = (
+        df.columns.astype(str)
+        .str.strip()
+        .str.lower()
+    )
+
+    # Student name
+    name_col = next(
+        (c for c in df.columns if "name" in c),
+        None
+    )
+
     if name_col is None:
         name_col = df.columns[0]
 
+    # Class / stream
     stream_col = next(
-        (c for c in df.columns if any(w in c for w in ["stream", "class", "form", "sec"])),
+        (
+            c for c in df.columns
+            if any(w in c for w in ["stream", "class", "form", "sec"])
+        ),
         None
     )
+
     if stream_col is None:
         stream_col = "__stream__"
         df[stream_col] = "GENERAL"
 
-    df[stream_col] = df[stream_col].astype(str).str.strip().str.upper()
+    df[stream_col] = (
+        df[stream_col]
+        .fillna("GENERAL")
+        .astype(str)
+        .str.strip()
+        .str.upper()
+    )
 
-    detected_terms = detect_terms_from_columns(df.columns)
-    if not detected_terms:
-        detected_terms = TERMS
+    # Admission number / student identifier
+    admission_candidates = [
+        c for c in df.columns
+        if any(
+            key in c
+            for key in [
+                "admission",
+                "adm_no",
+                "admno",
+                "student_id",
+                "student id",
+                "registration",
+                "reg_no",
+                "reg no"
+            ]
+        )
+    ]
 
-    avg_cols = []
-    for term in detected_terms:
-        candidates = [c for c in df.columns if term in c and "avg" in c and "total" not in c]
-        if not candidates:
-            candidates = [c for c in df.columns if term in c and "total" not in c]
-        avg_cols.append(candidates[0] if candidates else None)
+    admission_col = (
+        admission_candidates[0]
+        if admission_candidates
+        else None
+    )
 
-    pairs = [(t, c) for t, c in zip(detected_terms, avg_cols) if c is not None]
+    # Detect actual average columns, pairing each term
+    # with its exact average column.
+    valid_pairs = []
+
+    for column in df.columns:
+        name = str(column).strip().lower()
+
+        match = re.fullmatch(
+            r"([yf])([1-4])t([1-3])_?avg",
+            name
+        )
+
+        if not match:
+            continue
+
+        form_no = match.group(2)
+        term_no = match.group(3)
+        canonical_term = f"f{form_no}t{term_no}"
+
+        valid_pairs.append((canonical_term, column))
+
+    # Prefer f-style columns if both f and y versions
+    # exist for the same term.
+    selected_pairs = {}
+
+    for term, column in valid_pairs:
+        existing = selected_pairs.get(term)
+
+        if existing is None:
+            selected_pairs[term] = column
+        elif column.startswith("f") and existing.startswith("y"):
+            selected_pairs[term] = column
+
+    terms = sorted(
+        selected_pairs.keys(),
+        key=lambda x: (
+            int(re.search(r"f(\d+)", x).group(1)),
+            int(re.search(r"t(\d+)", x).group(1))
+        )
+    )
+
+    avg_cols = [selected_pairs[t] for t in terms]
+
     return (
         df,
         name_col,
         stream_col,
-        [p[0] for p in pairs],
-        [p[1] for p in pairs]
+        terms,
+        avg_cols
     )
 
 
 def prepare_data(raw_df, selected_term):
-    df, name_col, stream_col, terms, avg_cols = detect_columns(raw_df)
 
-    if not avg_cols:
+    (
+        df,
+        name_col,
+        stream_col,
+        terms,
+        avg_cols
+    ) = detect_columns(raw_df)
+
+    if not terms:
         raise ValueError(
-            "No term columns were detected. Use names such as y1t1avg, y1t2avg and y2t3avg."
+            "No valid high-school term average columns found. "
+            "Expected headings such as f1t1_avg, f2t1_avg "
+            "or legacy headings such as y2t1avg."
         )
 
+    selected_term = normalize_academic_term(selected_term)
+
     if selected_term not in terms:
-        selected_term = terms[-1]
+        raise ValueError(
+            f"{format_term_label(selected_term)} has no average "
+            "column in the uploaded workbook."
+        )
 
-    target = avg_cols[terms.index(selected_term)]
+    term_index = terms.index(selected_term)
+    target = avg_cols[term_index]
 
+    # Convert all term averages to numbers
     for col in avg_cols:
-        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+        df[col] = pd.to_numeric(
+            df[col],
+            errors="coerce"
+        )
 
-    subjects = [
-        c for c in df.columns
-        if selected_term in c
-        and c != target
-        and "avg" not in c
-        and "total" not in c
-        and c not in [name_col, stream_col]
-    ]
+    df[target] = df[target].fillna(0.0)
 
-    if not subjects:
-        excluded = set(avg_cols + [name_col, stream_col])
-        for col in df.columns:
-            if "total" in str(col).lower():
-                excluded.add(col)
-        subjects = [
+    # Reject invalid percentages
+    invalid = df[(df[target] < 0) | (df[target] > 100)]
+
+    if not invalid.empty:
+        bad_names = invalid[name_col].astype(str).tolist()
+
+        raise ValueError(
+            f"{format_term_label(selected_term)} has averages "
+            f"outside 0-100 for: {', '.join(bad_names[:10])}"
+        )
+
+    # Identify subject marks for the selected form and term.
+    form_no = int(re.search(r"f(\d+)", selected_term).group(1))
+    term_no = int(re.search(r"t(\d+)", selected_term).group(1))
+
+    subject_pattern = re.compile(
+        rf"^(?:f|y){form_no}t{term_no}([a-z][a-z0-9_]*)$",
+        re.IGNORECASE
+    )
+
+    excluded = {
+        name_col,
+        stream_col,
+        target
+    }
+
+    if admission_col := next(
+        (
             c for c in df.columns
-            if c not in excluded and pd.api.types.is_numeric_dtype(df[c])
-        ]
+            if any(
+                key in c
+                for key in [
+                    "admission", "adm_no", "admno",
+                    "student_id", "student id",
+                    "registration", "reg_no", "reg no"
+                ]
+            )
+        ),
+        None
+    ):
+        excluded.add(admission_col)
+
+    subjects = []
+
+    for column in df.columns:
+        if column in excluded:
+            continue
+
+        match = subject_pattern.fullmatch(str(column))
+
+        if not match:
+            continue
+
+        subject_name = match.group(1).lower()
+
+        if any(
+            word in subject_name
+            for word in ["total", "avg", "average", "mean", "annual", "overall"]
+        ):
+            continue
+
+        subjects.append(column)
 
     for subject in subjects:
-        df[subject] = pd.to_numeric(df[subject], errors="coerce").fillna(0.0)
+        df[subject] = pd.to_numeric(
+            df[subject],
+            errors="coerce"
+        ).fillna(0.0)
 
-    df["overall_rank"] = df[target].rank(ascending=False, method="min").astype(int)
-    df["stream_rank"] = df.groupby(stream_col)[target].rank(
-        ascending=False, method="min"
-    ).astype(int)
+    # Ranking
+    df["overall_rank"] = (
+        df[target]
+        .rank(ascending=False, method="min")
+        .astype(int)
+    )
 
-    if len(avg_cols) >= 2:
-        previous = avg_cols[avg_cols.index(target) - 1]
+    df["stream_rank"] = (
+        df.groupby(stream_col)[target]
+        .rank(ascending=False, method="min")
+        .astype(int)
+    )
+
+    # Change from previous available term
+    if term_index > 0:
+        previous = avg_cols[term_index - 1]
         df["term_change"] = df[target] - df[previous]
     else:
         df["term_change"] = 0.0
@@ -3066,12 +3287,16 @@ def prepare_data(raw_df, selected_term):
         "df": df,
         "name_col": name_col,
         "stream_col": stream_col,
+        "admission_col": admission_col,
         "target_terms": terms,
         "avg_cols": avg_cols,
         "target_rank_col": target,
         "subject_cols": subjects,
         "analysis_term": selected_term,
+        "analysis_term_label": format_term_label(selected_term),
     }
+
+
 
 
 def school_statistics(data):
@@ -3357,7 +3582,7 @@ def generate_master_pdf(data, school_name):
     story = []
     pdf_school_header(
         story, school_name, styles,
-        f"MASTER ACADEMIC MERIT REPORT | {data['analysis_term'].upper()} | "
+        f"MASTER ACADEMIC MERIT REPORT | {data['analysis_term_label']} | "
         f"Academic Year {st.session_state.get('academic_year', '')} | "
         f"Generated {datetime.now():%Y-%m-%d %H:%M}"
     )
@@ -3377,7 +3602,7 @@ def generate_master_pdf(data, school_name):
         ])
         pdf_school_header(
             story, school_name, styles,
-            f"STREAM {stream} MERIT REPORT | {data['analysis_term'].upper()} | "
+            f"STREAM {stream} MERIT REPORT | {data['analysis_term_label']} | "
             f"Academic Year {st.session_state.get('academic_year', '')}"
         )
         story.extend([
@@ -3470,7 +3695,7 @@ def generate_student_pdf(student, data, school_name, class_comment=None, report_
     story = []
     pdf_school_header(
         story, school_name, styles,
-        f"STUDENT REPORT CARD | {data['analysis_term'].upper()} | "
+        f"STUDENT REPORT CARD | {data['analysis_term_label']} | "
         f"Academic Year {st.session_state.get('academic_year', '')}"
     )
     story.append(Spacer(1, 3))
@@ -4126,8 +4351,13 @@ if uploaded:
         _, _, _, detected_terms, _ = detect_columns(raw)
         if detected_terms:
             selected_term = st.sidebar.selectbox(
-                "Analysis term", detected_terms, index=len(detected_terms) - 1
-            )
+    "Select Academic Term",
+    detected_terms,
+    index=len(detected_terms) - 1,
+    format_func=format_term_label,
+    key="school_academic_term_selector"
+)
+            
             if st.sidebar.button("Load / Analyse Results", type="primary", use_container_width=True):
                 st.session_state.raw_data = raw.copy()
                 st.session_state.data = prepare_data(raw, selected_term)
@@ -4177,16 +4407,21 @@ else:
 
 # ============================================================
 # HEADER
-# ============================================================
+
+# Display the academic term using secondary-school terminology
+current_term_display = (
+    format_term_label(data["analysis_term"])
+    if data is not None
+    else "Learning Centre"
+)
 
 st.markdown(
-    f'<div class="app-title">{st.session_state.school_name}</div>',
+    f'<div class="app-subtitle">'
+    f'Academic Management System • V20 • {current_term_display}'
+    f'</div>',
     unsafe_allow_html=True
 )
-st.markdown(
-    f'<div class="app-subtitle">Academic Management System • V20 • {data["analysis_term"].upper() if data is not None else "Learning Centre"}</div>',
-    unsafe_allow_html=True
-)
+
 
 
 # ============================================================
@@ -4204,12 +4439,31 @@ elif st.session_state.user_role == "student":
 elif st.session_state.user_role == "parent":
     nav_items = ["Parent Portal", "Change Password", "❓ Help & Guides"]
 elif st.session_state.user_role == "teacher":
-    nav_items = ["Dashboard", "Students", "Academic Results", "Streams", "Master Merit List", "Reports", "Learning Centre", "Online Tests & Quizzes", "Settings", "❓ Help & Guides"]
+    nav_items = ["Dashboard", "Students", "Academic Results", "Reports", "Learning Centre", "Online Tests & Quizzes", "Settings", "❓ Help & Guides"]
 else:
     nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Settings", "❓ Help & Guides"]
 
-page = st.sidebar.radio("Navigation", nav_items)
-st.sidebar.caption(f"Signed in as: **{st.session_state.user_role.title()}**")
+    
+# --------------------------------------------------
+# MAIN NAVIGATION
+# --------------------------------------------------
+
+requested_page = st.query_params.get("go")
+
+if requested_page in nav_items:
+    st.session_state["main_navigation"] = requested_page
+    del st.query_params["go"]
+
+if "main_navigation" not in st.session_state:
+    st.session_state["main_navigation"] = nav_items[0]
+
+page = st.sidebar.radio(
+    "Navigation",
+    nav_items,
+    key="main_navigation"
+)
+
+    
 
 
 
@@ -4310,7 +4564,7 @@ if page == "Parent Portal":
         f"""<div class="school-banner">
         <div class="school-name">{student[name_col]}</div>
         <div class="school-subtitle">Stream: {student[stream_col]} &nbsp; • &nbsp;
-        {data['analysis_term'].upper()} &nbsp; • &nbsp;
+        {data['analysis_term_label']} &nbsp; • &nbsp;
         Academic Year {st.session_state.get('academic_year','')}</div>
         </div>""",
         unsafe_allow_html=True
@@ -4542,93 +4796,81 @@ if page == "Parent Portal":
 # STUDENT DASHBOARD
 # ============================================================
 
-if page == "My Dashboard":
-    st.subheader("🎓 My Academic Dashboard")
-
-    student_profile = get_student_profile(st.session_state.username)
-    if not student_profile:
-        st.error("No student record is linked to this account. Please contact the school administrator.")
+elif page == "My Dashboard":
+    # --- CHECK IF RESULTS ARE RELEASED ---
+    try:
+        setting = supabase.table("school_settings").select("results_released").eq("id", 1).execute().data
+        is_released = setting[0]["results_released"] if setting else False
+    except Exception:
+        is_released = False
+        
+    if not is_released:
+        st.warning("🔒 Results have not been released yet. Please check back later.")
         st.stop()
+    # --- AUTO-LOAD RESULTS FROM DATABASE ---
+    if st.session_state.get("data") is None:
+        saved_df = load_results_store()
+        if saved_df is not None and not saved_df.empty:
+            try:
+                st.session_state.data = prepare_data(saved_df, detect_terms_from_columns(saved_df.columns)[-1])
+            except Exception:
+                pass
+   
 
-    linked_name = (student_profile.get("student_full_name") or "").strip()
-    if not linked_name:
-        st.warning("Your account is not yet linked to a student name. Please contact the school administrator.")
+    
+
+    if st.session_state.get("data") is None:
+        st.info("Results are not yet loaded. Please contact the school administration.")
         st.stop()
-
-    if data is None or df is None or df.empty:
-        st.warning("No academic results are available yet. Please check back later.")
+    
+    data = st.session_state.data
+    df = data["df"]
+    
+    # --- 3. FIND THE STUDENT BY ADMISSION NO (USERNAME) ---
+    admission_col = _find_admission_col(data)
+    
+    if admission_col:
+        student_matches = df[df[admission_col].astype(str).str.strip() == str(st.session_state.username).strip()]
+    else:
+        student_matches = df[df[data["name_col"]].astype(str).str.strip().str.lower() == str(st.session_state.student_name).strip().lower()]
+    
+    if student_matches.empty:
+        st.warning(f"🔍 No results found for Admission No: {st.session_state.username}.")
+        st.info("If you believe this is an error, please contact the school administration.")
         st.stop()
-
-    name_lower = df[name_col].astype(str).str.strip().str.lower()
-    hit = df[name_lower == linked_name.lower()]
-    if hit.empty:
-        st.warning(
-            "Your linked student name does not match any student in the current results. "
-            "Please contact the school administrator."
-        )
-        st.write(f"**Linked name on your account:** {linked_name}")
-        st.stop()
-
-    student = hit.iloc[0]
-    stream_size = len(df[df[stream_col] == student[stream_col]])
-
-    st.markdown(
-        f"""<div class="school-banner">
-        <div class="school-name">{student[name_col]}</div>
-        <div class="school-subtitle">Stream: {student[stream_col]} &nbsp; • &nbsp;
-        {data['analysis_term'].upper()} &nbsp; • &nbsp;
-        Academic Year {st.session_state.get('academic_year','')}</div>
-        </div>""",
-        unsafe_allow_html=True
-    )
-
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Average", f"{float(student[target]):.1f}%")
-    c2.metric("Grade", grade(float(student[target])))
-    c3.metric("School Rank", f"{int(student['overall_rank'])}/{len(df)}")
-    c4.metric("Stream Rank", f"{int(student['stream_rank'])}/{stream_size}")
-    c5.metric("Term Change", f"{float(student['term_change']):+.1f}%")
-
-    st.divider()
-    left, right = st.columns(2)
-    with left:
-        st.markdown("### 📈 Academic progression")
-        st.pyplot(progression_figure(student, data), use_container_width=True)
-    with right:
-        st.markdown("### 📚 Subject performance")
-        st.pyplot(subject_figure(student, data), use_container_width=True)
-
-    st.markdown("### 📅 Term-by-term performance")
-    term_rows = []
-    for term, avg_col in zip(data["target_terms"], data["avg_cols"]):
-        s = float(student[avg_col])
-        term_rows.append({"Term": term.upper(), "Average": s, "Grade": grade(s)})
-    st.dataframe(pd.DataFrame(term_rows).round(1), use_container_width=True, hide_index=True)
-
-    st.markdown("### 📊 Subject results")
-    sdf = df[df[stream_col] == student[stream_col]]
-    rows = []
+    
+    student = student_matches.iloc[0]
+    
+    # --- 4. DISPLAY RESULTS ---
+    st.subheader(f"📊 Academic Results: {student[data['name_col']]}")
+    st.caption(f"Admission No: {st.session_state.username} | Stream: {student[data['stream_col']]}")
+    
+    col1, col2, col3 = st.columns(3)
+    target = data["target_rank_col"]
+    
+    with col1:
+        st.metric("Overall Average", f"{float(student[target]):.1f}%")
+    with col2:
+        st.metric("Overall Rank", f"{int(student['overall_rank'])} / {len(df)}")
+    with col3:
+        st.metric("Stream Rank", f"{int(student['stream_rank'])} / {len(df[df[data['stream_col']] == student[data['stream_col']]])}")
+    
+    # Subject Table
+    st.markdown("### 📚 Subject Performance")
+    subject_data = []
     for subject in data["subject_cols"]:
-        s = float(student[subject])
-        mean = float(sdf[subject].mean())
-        rows.append({
+        score = float(student[subject])
+        subject_data.append({
             "Subject": clean_label(subject),
-            "Score": s,
-            "Grade": grade(s),
-            "Stream Mean": mean,
-            "Difference": s - mean,
+            "Score": f"{score:.1f}%",
+            "Grade": grade(score)
         })
-    st.dataframe(pd.DataFrame(rows).round(1), use_container_width=True, hide_index=True)
-
-    st.markdown("### 📄 Report card")
-    key = str(student[name_col])
-    class_comment = st.session_state.get("teacher_comments", {}).get(key, "")
-    pdf = generate_student_pdf(
-        student, data, st.session_state.school_name,
-        class_comment=class_comment,
-        report_date=st.session_state.get("report_issue_date", date.today())
-    )
-    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", str(student[name_col])).strip("_")
+    st.dataframe(pd.DataFrame(subject_data), use_container_width=True, hide_index=True)
+    
+    # PDF Download
+    st.markdown("---")
+    pdf = generate_student_pdf(student, data, st.session_state.get("school_name", "SCHOOL"))
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", str(student[data["name_col"]])).strip("_")
     st.download_button(
         "⬇️ Download My Report Card (PDF)",
         data=pdf.getvalue(),
@@ -4636,364 +4878,410 @@ if page == "My Dashboard":
         mime="application/pdf",
         use_container_width=True
     )
-
     st.stop()
 
 
 # ============================================================
-# DASHBOARD (admin/teacher)
+# DASHBOARD (admin / teacher)
 # ============================================================
 
 if page == "Dashboard":
-    # --- CALCULATE REAL STATS FROM LOADED DATA ---
-    if st.session_state.data is not None:
-        df = st.session_state.data["df"]
-        target_avg = st.session_state.data["target_rank_col"]
-        stream_col = st.session_state.data["stream_col"]
-        
-        # Real Statistics
-        real_students = len(df)
-        real_mean = df[target_avg].mean()
-        
-        # Calculate the mean per form/stream for the bar chart
-        form_means = df.groupby(stream_col)[target_avg].mean().sort_index()
-        
-        # Get the trend for all terms
-        term_trends = []
-        for col in st.session_state.data["avg_cols"]:
-            term_trends.append(df[col].mean())
-            
-        # Fees (Still hardcoded for now, until we build the fee module)
-        fees_collected = "KSh 2,450,000" 
-        outstanding = "KSh 350,000"
-    else:
-        real_students = 0
-        real_mean = 0
-        form_means = pd.Series()
-        term_trends = []
-        fees_collected = "KSh 0"
-        outstanding = "KSh 0"
-    # ---------------------------------------------
-
-    # 1. The CSS Styles
-    st.markdown("""
-    <style>
-    .header-banner {
-        background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white;
-        display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;
-    }
-    .avatar-circle {
-        background: #3B82F6; width: 48px; height: 48px; border-radius: 50%;
-        display: flex; align-items: center; justify-content: center;
-        font-weight: bold; color: white; font-size: 18px;
-    }
-    .kpi-card {
-        padding: 20px; border-radius: 12px; color: white;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px;
-    }
-    .kpi-green  { background: #10B981; }
-    .kpi-red    { background: #EF4444; }
-    .kpi-blue   { background: #3B82F6; }
-    .kpi-purple { background: #8B5CF6; }
-    .kpi-value  { font-size: 26px; font-weight: bold; margin-top: 5px; }
-    .kpi-label  { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; }
-    .kpi-delta  { font-size: 12px; margin-top: 5px; }
-    </style>
-    """, unsafe_allow_html=True)
-
-    # 2. The Header Banner
-    st.markdown(f"""
-    <div class="header-banner">
-        <div>
-            <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
-            <div style="font-size:14px; opacity:0.8; margin-top:5px;">"Knowledge is Power"</div>
-        </div>
-        <div style="display:flex; align-items:center; gap:15px;">
-            <div style="text-align:right;">
-                <div style="font-weight:bold; font-size:14px;">Principal</div>
-                <div style="font-size:12px; opacity:0.8;">{st.session_state.get('username', 'Admin')}</div>
-            </div>
-            <div class="avatar-circle">JD</div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # 3. The KPI Cards
-            # 3. The KPI Cards
-    col1, col2, col3, col4 = st.columns(4)
-    
-    with col1:
-        st.markdown(f"""
-        <div class="kpi-card kpi-green">
-            <div class="kpi-label">Fees Collected</div>
-            <div class="kpi-value">{fees_collected}</div>
-            <div class="kpi-delta">▲ 12% this term</div>
-        </div>
-        """, unsafe_allow_html=True)
-        
-    with col2:
-        st.markdown(f"""
-        <div class="kpi-card kpi-red">
-            <div class="kpi-label">Outstanding</div>
-            <div class="kpi-value">{outstanding}</div>
-            <div class="kpi-delta">▼ 5% this term</div>
-        </div>
-        """, unsafe_allow_html=True)
-        
-    with col3:
-        st.markdown(f"""
-        <div class="kpi-card kpi-blue">
-            <div class="kpi-label">Students</div>
-            <div class="kpi-value">{real_students}</div>
-            <div class="kpi-delta">▲ Active enrolled</div>
-        </div>
-        """, unsafe_allow_html=True)
-        
-    with col4:
-        st.markdown(f"""
-        <div class="kpi-card kpi-purple">
-            <div class="kpi-label">School Mean</div>
-            <div class="kpi-value">{real_mean:.1f}%</div>
-            <div class="kpi-delta">▲ Term average</div>
-        </div>
-        """, unsafe_allow_html=True)
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # 4. The Urgent Alerts Box
-    st.markdown("""
-    <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
-        <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ URGENT ALERTS</div>
-        <div style="font-size: 14px; margin-bottom: 5px;">🔴 3 teachers have pending marks</div>
-        <div style="font-size: 14px; margin-bottom: 5px;">🔴 5 students on Fee Sender</div>
-        <div style="font-size: 14px;">🔴 Matron budget 85% used</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # 5. The Charts
-    import matplotlib.pyplot as plt
-    import numpy as np
-    
-    col_chart1, col_chart2 = st.columns(2)
-
-    with col_chart1:
-        st.markdown("#### 📈 School Mean Trend")
-        fig1, ax1 = plt.subplots(figsize=(5, 3))
-        
-        if term_trends:
-            ax1.plot(range(len(term_trends)), term_trends, color="#14B8A6", linewidth=3, marker="o")
-            ax1.set_xticks(range(len(term_trends)))
-            ax1.set_xticklabels([t.upper() for t in st.session_state.data["target_terms"]])
-        else:
-            ax1.plot([0], [0], color="#14B8A6")
-            
-        ax1.set_ylim(0, 100)
-        ax1.grid(axis="y", alpha=0.3)
-        fig1.patch.set_alpha(0.0)
-        ax1.patch.set_alpha(0.0)
-        ax1.spines['bottom'].set_color('gray')
-        ax1.spines['left'].set_color('gray')
-        ax1.tick_params(axis='x', colors='gray')
-        ax1.tick_params(axis='y', colors='gray')
-        st.pyplot(fig1)
-
-    with col_chart2:
-        st.markdown("#### 📊 Mean by Form")
-        fig2, ax2 = plt.subplots(figsize=(5, 3))
-        
-        if not form_means.empty:
-            ax2.bar(form_means.index, form_means.values, color="#F59E0B")
-        else:
-            ax2.bar(["No Data"], [0], color="#F59E0B")
-            
-        ax2.set_ylim(0, 100)
-        ax2.grid(axis="y", alpha=0.3)
-        fig2.patch.set_alpha(0.0)
-        ax2.patch.set_alpha(0.0)
-        ax2.spines['bottom'].set_color('gray')
-        ax2.spines['left'].set_color('gray')
-        ax2.tick_params(axis='x', colors='gray')
-        ax2.tick_params(axis='y', colors='gray')
-        st.pyplot(fig2)
-        
-    st.markdown("<br><br>", unsafe_allow_html=True)
-
-    
-    # ... (Teacher Header, KPI Cards, Charts) ...
-
-        # 6. Quick Actions
-    st.markdown("#### ⚡ Quick Actions")
-    qa1, qa2, qa3, qa4 = st.columns(4)
-    
-    # --- ADD THIS BLOCK BACK IN ---
-    btn_style = """
-    <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
-        <div style="font-size: 24px;">{}</div>
-        <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
-    </div>
-    """
-    # ------------------------------
-    
-    with qa1: st.markdown(btn_style.format("#3B82F6", "📝", "Enter Marks"), unsafe_allow_html=True)
-    with qa2: st.markdown(btn_style.format("#10B981", "📋", "View Class List"), unsafe_allow_html=True)
-    with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View Analytics"), unsafe_allow_html=True)
-    with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Post Assignment"), unsafe_allow_html=True)
-
-    # ============================================================
-    # LIVE TEACHER TIMETABLE (PASTE HERE)
-    # ============================================================
-    st.markdown("---")
-    st.subheader("📅 My Live Timetable")
-    
+    # --- CHECK IF THIS ADMIN IS ALSO A TEACHER ---
     try:
-        teacher_name = st.session_state.get('student_name', '')
-        tt_teacher = supabase.table("tt_teachers").select("id").eq("full_name", teacher_name).execute().data
-        
-        if tt_teacher:
-            teacher_id = tt_teacher[0]["id"]
-            my_slots = supabase.table("tt_generated").select("*").eq("teacher_id", teacher_id).execute().data or []
-            
-            if my_slots:
-                import pandas as pd
-                periods = sorted(list(set([s["period_no"] for s in my_slots])))
-                days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
-                
-                grid_data = []
-                for p in periods:
-                    row = {"Period": p}
-                    for d in days:
-                        slot = next((s for s in my_slots if s["period_no"] == p and s["day_of_week"] == d), None)
-                        if slot:
-                            row[d] = f"{slot['subject_name']} ({slot['class_name']})"
-                        else:
-                            row[d] = "—"
-                    grid_data.append(row)
-                
-                df_grid = pd.DataFrame(grid_data)
-                st.dataframe(df_grid, use_container_width=True, hide_index=True)
-                
-                # --- PDF DOWNLOAD BUTTON ---
-                import io
-                from reportlab.lib.pagesizes import A4
-                from reportlab.lib import colors
-                from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-                from reportlab.lib.units import mm
-                from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-                
-                def create_teacher_pdf(df, teacher_name, school_name):
-                    buf = io.BytesIO()
-                    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=15*mm, bottomMargin=15*mm)
-                    
-                    styles = getSampleStyleSheet()
-                    title_style = ParagraphStyle("Title", parent=styles["Title"], fontSize=16, alignment=1)
-                    meta_style = ParagraphStyle("Meta", parent=styles["Normal"], fontSize=10, alignment=1)
-                    
-                    story = []
-                    story.append(Paragraph(f"<b>{school_name}</b>", title_style))
-                    story.append(Paragraph("TEACHER TIMETABLE", meta_style))
-                    story.append(Paragraph(f"Teacher: {teacher_name}", meta_style))
-                    story.append(Spacer(1, 10))
-                    
-                    table_data = [["Period"] + ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]]
-                    for _, row in df.iterrows():
-                        table_data.append([
-                            str(row["Period"]),
-                            str(row["Monday"]),
-                            str(row["Tuesday"]),
-                            str(row["Wednesday"]),
-                            str(row["Thursday"]),
-                            str(row["Friday"])
-                        ])
-                    
-                    t = Table(table_data, colWidths=[20*mm, 32*mm, 32*mm, 32*mm, 32*mm, 32*mm])
-                    t.setStyle(TableStyle([
-                        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
-                        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                        ('FONTSIZE', (0, 0), (-1, -1), 7),
-                        ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
-                        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor("#f0f0f0")])
-                    ]))
-                    
-                    story.append(t)
-                    doc.build(story)
-                    buf.seek(0)
-                    return buf
-                
-                pdf_buffer = create_teacher_pdf(df_grid, teacher_name, st.session_state.get("school_name", "SCHOOL"))
-                
-                st.download_button(
-                    label="📥 Download My Timetable (PDF)",
-                    data=pdf_buffer.getvalue(),
-                    file_name=f"{teacher_name}_Timetable.pdf",
-                    mime="application/pdf",
-                    use_container_width=True
-                )
-            else:
-                st.info("No timetable generated yet.")
+        admin_name = st.session_state.get("student_name", "")
+        tt_match = supabase.table("tt_teachers").select("id").ilike("full_name", admin_name).execute().data
+        is_also_teacher = len(tt_match) > 0
+    except Exception:
+        is_also_teacher = False
+
+    # ============================================================
+    # ADMIN / PRINCIPAL DASHBOARD
+    # ============================================================
+    if st.session_state.user_role != "teacher":
+
+        # --- Switch to Teacher button (if admin also teaches) ---
+        if is_also_teacher:
+            st.info("👨‍🏫 **You are also assigned as a teacher.** Click below to switch to the Teacher Portal.")
+            if st.button("🔄 Switch to Teacher Portal", type="primary"):
+                st.session_state.user_role = "teacher"
+                st.rerun()
+
+        # --- CALCULATE ADMIN STATS ---
+        if st.session_state.data is not None:
+            df = st.session_state.data["df"]
+            target_avg = st.session_state.data["target_rank_col"]
+            stream_col = st.session_state.data["stream_col"]
+
+            real_students = len(df)
+            real_mean = df[target_avg].mean()
+            form_means = df.groupby(stream_col)[target_avg].mean().sort_index()
+            term_trends = [df[col].mean() for col in st.session_state.data["avg_cols"]]
+
+            fees_collected = "KSh 2,450,000"
+            outstanding = "KSh 350,000"
         else:
-            st.warning("Your teacher profile is not linked.")
-    except Exception as e:
-        st.error(f"Could not load timetable: {e}")
+            real_students = 0
+            real_mean = 0
+            form_means = pd.Series()
+            term_trends = []
+            fees_collected = "KSh 0"
+            outstanding = "KSh 0"
 
-    # 7. Recent Activity Feed
-    st.markdown("#### 🕐 Recent Activity")
-    st.markdown("""
-    <div style="background-color: #F3F4F6; padding: 15px; border-radius: 8px; font-size: 14px; color: #1F2937;">
-        <div style="margin-bottom: 8px;">✅ <b>10:45 AM</b> — Clerk recorded KSh 45,000 (M-Pesa, Student #1023)</div>
-        <div style="margin-bottom: 8px;">✅ <b>10:30 AM</b> — Teacher submitted Form 2 West Maths marks</div>
-        <div>✅ <b>09:15 AM</b> — Matron recorded KSh 12,000 (Maize purchase)</div>
-    </div>
-    """, unsafe_allow_html=True)
+        # --- ADMIN CSS ---
+        st.markdown("""
+        <style>
+        .header-banner { background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white; display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .avatar-circle { background: #3B82F6; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; color: white; font-size: 18px; }
+        .kpi-card { padding: 20px; border-radius: 12px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px; }
+        .kpi-green  { background: #10B981; }
+        .kpi-red    { background: #EF4444; }
+        .kpi-blue   { background: #3B82F6; }
+        .kpi-purple { background: #8B5CF6; }
+        .kpi-value  { font-size: 26px; font-weight: bold; margin-top: 5px; }
+        .kpi-label  { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; }
+        .kpi-delta  { font-size: 12px; margin-top: 5px; }
+        </style>
+        """, unsafe_allow_html=True)
 
-    # STOP THE OLD DASHBOARD
-    st.stop()
+        # --- ADMIN HEADER ---
+        st.markdown(f"""
+        <div class="header-banner">
+            <div>
+                <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
+                <div style="font-size:14px; opacity:0.8; margin-top:5px;">"Knowledge is Power"</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:15px;">
+                <div style="text-align:right;">
+                    <div style="font-weight:bold; font-size:14px;">Principal</div>
+                    <div style="font-size:12px; opacity:0.8;">{st.session_state.get('username', 'Admin')}</div>
+                </div>
+                <div class="avatar-circle">JD</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
 
-    # --- YOUR OLD DASHBOARD CODE CONTINUES BELOW THIS LINE (IF YOU TURN THE TOGGLE OFF) ---
+        # --- ADMIN KPI CARDS ---
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.markdown(f"""
+            <div class="kpi-card kpi-green">
+                <div class="kpi-label">Fees Collected</div>
+                <div class="kpi-value">{fees_collected}</div>
+                <div class="kpi-delta">▲ 12% this term</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col2:
+            st.markdown(f"""
+            <div class="kpi-card kpi-red">
+                <div class="kpi-label">Outstanding</div>
+                <div class="kpi-value">{outstanding}</div>
+                <div class="kpi-delta">▼ 5% this term</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col3:
+            st.markdown(f"""
+            <div class="kpi-card kpi-blue">
+                <div class="kpi-label">Students</div>
+                <div class="kpi-value">{real_students}</div>
+                <div class="kpi-delta">▲ Active enrolled</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with col4:
+            st.markdown(f"""
+            <div class="kpi-card kpi-purple">
+                <div class="kpi-label">School Mean</div>
+                <div class="kpi-value">{real_mean:.1f}%</div>
+                <div class="kpi-delta">▲ Term average</div>
+            </div>
+            """, unsafe_allow_html=True)
 
-    # --- YOUR OLD DASHBOARD CODE CONTINUES HERE ---
-    # (The code that says stats = school_statistics(data) goes here)
+        st.markdown("<br>", unsafe_allow_html=True)
 
-    # --- YOUR OLD DASHBOARD CONTINUES DOWN HERE ---
-    stats = school_statistics(data)
-    c1, c2, c3, c4, c5 = st.columns(5)
-    stats = school_statistics(data)
+        # --- ADMIN ALERTS ---
+        st.markdown("""
+        <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
+            <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ URGENT ALERTS</div>
+            <div style="font-size: 14px; margin-bottom: 5px;">🔴 3 teachers have pending marks</div>
+            <div style="font-size: 14px; margin-bottom: 5px;">🔴 5 students on Fee Sender</div>
+            <div style="font-size: 14px;">🔴 Matron budget 85% used</div>
+        </div>
+        """, unsafe_allow_html=True)
 
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Students", stats["students"])
-    c2.metric("Streams", stats["streams"])
-    c3.metric("School Mean", f"{stats['mean']:.1f}%")
-    c4.metric("Highest", f"{stats['highest']:.1f}%")
-    c5.metric("Pass Rate", f"{stats['pass_rate']:.1f}%")
+        # --- ADMIN CHARTS ---
+        import matplotlib.pyplot as plt
+        col_chart1, col_chart2 = st.columns(2)
 
-    st.divider()
-    left, right = st.columns(2)
+        with col_chart1:
+            st.markdown("#### 📈 School Mean Trend")
+            fig1, ax1 = plt.subplots(figsize=(5, 3))
+            if term_trends:
+                ax1.plot(range(len(term_trends)), term_trends, color="#14B8A6", linewidth=3, marker="o")
+                ax1.set_xticks(range(len(term_trends)))
+                ax1.set_xticklabels([t.upper() for t in st.session_state.data["target_terms"]])
+            else:
+                ax1.plot([0], [0], color="#14B8A6")
+            ax1.set_ylim(0, 100)
+            ax1.grid(axis="y", alpha=0.3)
+            fig1.patch.set_alpha(0.0)
+            ax1.patch.set_alpha(0.0)
+            st.pyplot(fig1)
 
-    with left:
-        st.subheader("School performance trend")
-        term_means = [df[c].mean() for c in data["avg_cols"]]
-        trend = pd.DataFrame({
-            "Term": [x.upper() for x in data["target_terms"]],
-            "Average": term_means
-        }).set_index("Term")
-        st.line_chart(trend)
+        with col_chart2:
+            st.markdown("#### 📊 Mean by Form")
+            fig2, ax2 = plt.subplots(figsize=(5, 3))
+            if not form_means.empty:
+                ax2.bar(form_means.index, form_means.values, color="#F59E0B")
+            else:
+                ax2.bar(["No Data"], [0], color="#F59E0B")
+            ax2.set_ylim(0, 100)
+            ax2.grid(axis="y", alpha=0.3)
+            fig2.patch.set_alpha(0.0)
+            ax2.patch.set_alpha(0.0)
+            st.pyplot(fig2)
 
-    with right:
-        st.subheader("Student performance bands")
-        bands = pd.cut(
-            df[target],
-            bins=[0, 39.99, 49.99, 59.99, 69.99, 79.99, 100],
-            labels=["0–39", "40–49", "50–59", "60–69", "70–79", "80–100"]
-        ).value_counts().sort_index()
-        st.bar_chart(bands)
+        st.markdown("<br><br>", unsafe_allow_html=True)
 
-    st.subheader("Top 10 students")
-    top = df.sort_values("overall_rank").head(10)
-    top_view = top[[name_col, stream_col, "overall_rank", "stream_rank", target, "term_change"]].copy()
-    top_view.columns = ["Student", "Stream", "School Rank", "Stream Rank", "Final Average", "Change"]
-    top_view["Grade"] = top_view["Final Average"].apply(grade)
-    st.dataframe(top_view.round(1), use_container_width=True, hide_index=True)
+        # --- ADMIN QUICK ACTIONS ---
+        st.markdown("#### ⚡ Quick Actions")
+        qa1, qa2, qa3, qa4, qa5, qa6 = st.columns(6)
+        btn_style = """
+        <div style="background-color: {}; padding: 15px; border-radius: 8px; color: white; text-align: center; cursor: pointer;">
+            <div style="font-size: 24px;">{}</div>
+            <div style="font-size: 12px; font-weight: bold; margin-top: 5px;">{}</div>
+        </div>
+        """
+        with qa1: st.markdown(btn_style.format("#3B82F6", "📄", "Print Reports"), unsafe_allow_html=True)
+        with qa2: st.markdown(btn_style.format("#10B981", "🏆", "Merit List"), unsafe_allow_html=True)
+        with qa3: st.markdown(btn_style.format("#8B5CF6", "📊", "View P&L"), unsafe_allow_html=True)
+        with qa4: st.markdown(btn_style.format("#F59E0B", "🔔", "Notify"), unsafe_allow_html=True)
+        with qa5: st.markdown(btn_style.format("#14B8A6", "✅", "Approve Marks"), unsafe_allow_html=True)
+        with qa6: st.markdown(btn_style.format("#6B7280", "⚙️", "Settings"), unsafe_allow_html=True)
+
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        # --- RECENT ACTIVITY ---
+        st.markdown("#### 🕐 Recent Activity")
+        st.markdown("""
+        <div style="background-color: #F3F4F6; padding: 15px; border-radius: 8px; font-size: 14px; color: #1F2937;">
+            <div style="margin-bottom: 8px;">✅ <b>10:45 AM</b> — Clerk recorded KSh 45,000 (M-Pesa, Student #1023)</div>
+            <div style="margin-bottom: 8px;">✅ <b>10:30 AM</b> — Teacher submitted Form 2 West Maths marks</div>
+            <div>✅ <b>09:15 AM</b> — Matron recorded KSh 12,000 (Maize purchase)</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # --- RESULTS RELEASE CONTROL (Admin only) ---
+        st.markdown("---")
+        st.subheader("🔓 Results Release Control")
+        try:
+            current_setting = supabase.table("school_settings").select("results_released").eq("id", 1).execute().data
+            if not current_setting:
+                supabase.table("school_settings").insert({
+                    "id": 1,
+                    "school_name": st.session_state.get("school_name", "EXCELLENCE SECONDARY SCHOOL"),
+                    "results_released": False
+                }).execute()
+                is_released = False
+            else:
+                is_released = current_setting[0]["results_released"]
+        except Exception as e:
+            st.error(f"Settings table error: {e}")
+            is_released = False
+
+        if is_released:
+            st.success("✅ Results are currently VISIBLE to Students and Parents.")
+            if st.button("🔒 Hide Results Again"):
+                supabase.table("school_settings").update({"results_released": False}).eq("id", 1).execute()
+                st.rerun()
+        else:
+            st.warning("⚠️ Results are currently HIDDEN from Students and Parents.")
+            if st.button("🔓 Release Results to Students & Parents", type="primary"):
+                supabase.table("school_settings").update({"results_released": True}).eq("id", 1).execute()
+                st.rerun()
+
+        st.stop()
+
+    
+    # ============================================================
+    # TEACHER DASHBOARD
+    # ============================================================
+    if st.session_state.user_role == "teacher":
+
+        # --- CHECK IF TEACHER IS ALSO ADMIN ---
+        try:
+            user_record = supabase.table("users").select("role").eq(
+                "username", st.session_state.username
+            ).execute().data
+            is_also_admin = user_record[0]["role"] == "admin" if user_record else False
+        except Exception:
+            is_also_admin = False
+
+        if is_also_admin:
+            st.info("👑 **You are an Admin.** Click below to return to the Principal Dashboard.")
+            if st.button("🔄 Switch to Principal Dashboard", type="primary"):
+                st.session_state.user_role = "admin"
+                st.rerun()
+
+        # --- TEACHER CSS ---
+        st.markdown("""
+        <style>
+        .header-banner { background: #1E3A8A; padding: 20px 30px; border-radius: 12px; color: white; display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .avatar-circle { background: #3B82F6; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; color: white; font-size: 18px; }
+        .kpi-card { padding: 20px; border-radius: 12px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-bottom: 15px; }
+        .kpi-green  { background: #10B981; }
+        .kpi-red    { background: #EF4444; }
+        .kpi-blue   { background: #3B82F6; }
+        .kpi-purple { background: #8B5CF6; }
+        .kpi-value  { font-size: 26px; font-weight: bold; margin-top: 5px; }
+        .kpi-label  { font-size: 13px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px; }
+        .kpi-delta  { font-size: 12px; margin-top: 5px; }
+        </style>
+        """, unsafe_allow_html=True)
+
+        # --- TEACHER HEADER ---
+        st.markdown(f"""
+        <div class="header-banner">
+            <div>
+                <h2 style="margin:0; color:white;">🏫 EXCELLENCE SECONDARY SCHOOL</h2>
+                <div style="font-size:14px; opacity:0.8; margin-top:5px;">Teacher Portal</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:15px;">
+                <div style="text-align:right;">
+                    <div style="font-weight:bold; font-size:14px;">{st.session_state.get('student_name', 'Teacher')}</div>
+                    <div style="font-size:12px; opacity:0.8;">Teacher</div>
+                </div>
+                <div class="avatar-circle">TK</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # --- TEACHER KPI CARDS ---
+        col1, col2, col3, col4 = st.columns(4)
+
+        with col1:
+            st.markdown("""
+            <div class="kpi-card kpi-green">
+                <div class="kpi-label">My Classes</div>
+                <div class="kpi-value">3</div>
+                <div class="kpi-delta">Form 1 East, Form 2 West, Form 3 South</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        with col2:
+            st.markdown("""
+            <div class="kpi-card kpi-blue">
+                <div class="kpi-label">My Students</div>
+                <div class="kpi-value">120</div>
+                <div class="kpi-delta">Across my classes</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        with col3:
+            st.markdown("""
+            <div class="kpi-card kpi-red">
+                <div class="kpi-label">Pending Marks</div>
+                <div class="kpi-value">2</div>
+                <div class="kpi-delta">Needs attention</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        with col4:
+            st.markdown("""
+            <div class="kpi-card kpi-purple">
+                <div class="kpi-label">My Subject Mean</div>
+                <div class="kpi-value">72.4%</div>
+                <div class="kpi-delta">▲ Maths average</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        # --- TEACHER ALERTS ---
+        st.markdown("""
+        <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
+            <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ ACTION REQUIRED</div>
+            <div style="font-size: 14px;">🔴 You have 2 classes pending marks submission.</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # --- TEACHER QUICK ACTIONS ---
+        st.markdown("#### ⚡ Quick Actions")
+
+        qa1, qa2, qa3, qa4 = st.columns(4)
+
+        with qa1:
+            if st.button("📝 Enter Marks", use_container_width=True):
+                st.query_params["go"] = "Academic Results"
+                st.rerun()
+
+        with qa2:
+            if st.button("📋 View Class List", use_container_width=True):
+                st.query_params["go"] = "Students"
+                st.rerun()
+
+        with qa3:
+            if st.button("📊 View Results", use_container_width=True):
+                st.query_params["go"] = "Academic Results"
+                st.rerun()
+
+        with qa4:
+            if st.button("📚 Learning Centre", use_container_width=True):
+                st.query_params["go"] = "Learning Centre"
+                st.rerun()
+
+        # --- TEACHER LIVE TIMETABLE ---
+        st.markdown("---")
+        st.subheader("📅 My Live Timetable")
+
+        try:
+            teacher_name = st.session_state.get('student_name', '')
+
+            tt_teacher = supabase.table("tt_teachers").select("id").ilike(
+                "full_name", teacher_name
+            ).execute().data
+
+            if tt_teacher:
+                teacher_id = tt_teacher[0]["id"]
+
+                my_slots = supabase.table("tt_generated").select("*").eq(
+                    "teacher_id", teacher_id
+                ).execute().data or []
+
+                if my_slots:
+                    periods = sorted(list(set([s["period_no"] for s in my_slots])))
+                    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+
+                    grid_data = []
+
+                    for p in periods:
+                        row = {"Period": p}
+
+                        for d in days:
+                            slot = next(
+                                (s for s in my_slots
+                                 if s["period_no"] == p and s["day_of_week"] == d),
+                                None
+                            )
+
+                            if slot:
+                                row[d] = f"{slot['subject_name']} ({slot['class_name']})"
+                            else:
+                                row[d] = "—"
+
+                        grid_data.append(row)
+
+                    df_grid = pd.DataFrame(grid_data)
+                    st.dataframe(df_grid, use_container_width=True, hide_index=True)
+
+                else:
+                    st.info("No timetable has been generated for you yet.")
+
+            else:
+                st.warning("Your teacher profile is not linked to the timetable engine yet.")
+
+        except Exception as e:
+            st.error(f"Could not load timetable: {e}")
+
+        st.stop()
 
 
 # ============================================================
@@ -5028,7 +5316,7 @@ elif page == "Students":
     st.markdown(
         f"""<div class="school-banner">
         <div class="school-name">{selected}</div>
-        <div class="school-subtitle">Stream: {student[stream_col]} &nbsp; • &nbsp; {data['analysis_term'].upper()} &nbsp; • &nbsp; Academic Year {st.session_state.get('academic_year','')}</div>
+        <div class="school-subtitle">Stream: {student[stream_col]} &nbsp; • &nbsp; {data['analysis_term_label']} &nbsp; • &nbsp; Academic Year {st.session_state.get('academic_year','')}</div>
         </div>""", unsafe_allow_html=True
     )
 
@@ -5168,13 +5456,75 @@ elif page == "Student Records":
         st.warning("No editable student data is loaded. Upload your Excel file first.")
         st.stop()
 
+    
+    # Prepare the working student records
     working = raw_df.copy()
-    _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
+
+    (
+        detected_df,
+        raw_name_col,
+        raw_stream_col,
+        raw_terms,
+        raw_avg_cols
+    ) = detect_columns(working)
+
+    # Use the normalised dataframe so missing stream columns
+    # are safely created when necessary.
+    working = detected_df.copy()
+
+    # Find the admission-number column safely.
     admission_candidates = [
         c for c in working.columns
-        if any(k in str(c).lower() for k in ["admission", "adm", "student id", "student_id", "id", "reg no", "registration"])
+        if any(
+            key in str(c).lower()
+            for key in [
+                "admission",
+                "adm_no",
+                "admno",
+                "student_id",
+                "student id",
+                "registration",
+                "reg_no",
+                "reg no"
+            ]
+        )
     ]
-    admission_col = admission_candidates[0] if admission_candidates else None
+
+    admission_col = (
+        admission_candidates[0]
+        if admission_candidates
+        else None
+    )
+
+    # Get the currently selected academic term.
+    current_data = st.session_state.get("data")
+
+    if current_data:
+        selected_term = current_data.get(
+            "analysis_term",
+            raw_terms[-1] if raw_terms else None
+        )
+    else:
+        selected_term = raw_terms[-1] if raw_terms else None
+
+    # Subject columns for the selected term.
+    subjects = []
+
+    if selected_term and selected_term in raw_terms:
+        try:
+            prepared_records = prepare_data(
+                working,
+                selected_term
+            )
+            subjects = prepared_records["subject_cols"]
+        except ValueError as exc:
+            st.warning(str(exc))
+
+    # Keep the currently available average columns.
+    avg_cols_unique = list(dict.fromkeys(
+        c for c in raw_avg_cols if c in working.columns
+    ))
+
 
     tab_edit, tab_add, tab_delete, tab_export = st.tabs(["✏️ Edit Student", "➕ Add Student", "🗑️ Remove Student", "📥 Save / Export"])
 
@@ -5304,93 +5654,173 @@ elif page == "Student Records":
 # ============================================================
 
 elif page == "Academic Results":
-    st.subheader("📝 Academic Results Entry & Editing")
-    st.caption("Enter or correct subject marks. Changes are saved to the cloud.")
-
-    raw_df = st.session_state.get("raw_data")
-    if raw_df is None or raw_df.empty:
-        st.warning("No student data is loaded. Upload your Excel file first.")
+    if st.session_state.data is None:
+        st.warning("Please upload and load data first.")
         st.stop()
 
-    working = raw_df.copy()
-    _, raw_name_col, raw_stream_col, raw_terms, raw_avg_cols = detect_columns(working)
-    if not raw_terms:
-        st.error("No term columns were detected.")
+    # Defaults (so variables always exist)
+    is_class_teacher = False
+    assigned_class = None
+    my_subjects = []
+
+    if st.session_state.user_role == "teacher":
+        try:
+            user_rec = supabase.table("users").select(
+                "teacher_type, assigned_class, student_name"
+            ).eq("username", st.session_state.username).execute().data
+            if user_rec:
+                is_class_teacher = user_rec[0].get("teacher_type") == "class_teacher"
+                assigned_class = user_rec[0].get("assigned_class")
+        except Exception:
+            pass
+
+        try:
+            tt_t = supabase.table("tt_teachers").select("subjects_taught").eq(
+                "full_name", st.session_state.get("student_name", "")
+            ).execute().data
+            if tt_t and tt_t[0].get("subjects_taught"):
+                my_subjects = [
+                    s.strip() for s in tt_t[0]["subjects_taught"].split(",") if s.strip()
+                ]
+        except Exception:
+            pass
+
+    data = st.session_state.data
+    df = data["df"]
+
+    if is_class_teacher and assigned_class:
+        
+        st.subheader(f"📊 Class Review — {assigned_class}")
+        st.info("You are a Class Teacher. You can view all subjects for your class but cannot edit marks.")
+        
+        try:
+            students_in_class = supabase.table("students").select("username").eq("class_name", assigned_class).execute().data or []
+            allowed = [str(s["username"]) for s in students_in_class]
+        except Exception:
+            allowed = []
+    
+    if allowed and "admission_col" in data:
+        class_df = df[df[data["admission_col"]].astype(str).isin(allowed)]
+    else:
+        class_df = df[df[data["stream_col"]].astype(str).str.lower() == str(assigned_class).lower()]
+    
+    if class_df.empty:
+        st.warning(f"No students found in {assigned_class}.")
+        st.stop()
+    
+    display_cols = [data["name_col"]] + data["subject_cols"]
+    st.dataframe(class_df[display_cols], use_container_width=True, hide_index=True)
+    st.stop()
+
+        # --- SUBJECT TEACHER: EDITABLE MARK ENTRY ---
+    st.subheader("📝 Enter Marks")
+    st.caption("Select a class and subject, enter marks, then submit for approval.")
+
+    # Get this teacher's assignments from timetable
+    try:
+        tt_t = supabase.table("tt_teachers").select("id, subjects_taught").eq("full_name", st.session_state.get("student_name", "")).execute().data
+        teacher_tt_id = tt_t[0]["id"] if tt_t else None
+        assignments = supabase.table("tt_class_teacher").select("class_name, subject_name").eq("teacher_id", teacher_tt_id).execute().data or []
+    except Exception:
+        assignments = []
+
+    my_classes = sorted(set(a["class_name"] for a in assignments if a.get("class_name")))
+    classes = my_classes if my_classes else sorted(df[data["stream_col"]].astype(str).unique().tolist())
+    selected_class = st.selectbox("Select Class", classes)
+    selected_subject = st.selectbox("Select Subject", subject_options)
+    
+    # Get students in this class from the students table
+    try:
+        students_in_class = supabase.table("students").select("username, student_full_name").eq("class_name", selected_class).execute().data or []
+        allowed_usernames = [str(s["username"]) for s in students_in_class]
+    except Exception:
+        allowed_usernames = []
+    
+    if allowed_usernames and "admission_col" in data:
+        class_df = df[df[data["admission_col"]].astype(str).isin(allowed_usernames)]
+    else:
+        class_df = df[df[data["stream_col"]].astype(str).str.lower() == str(selected_class).lower()]
+    
+    if class_df.empty:
+        st.warning(f"No students found in {selected_class}.")
         st.stop()
 
-    term_choice = st.selectbox(
-        "📅 Select term to edit",
-        raw_terms,
-        index=raw_terms.index(data["analysis_term"]) if data["analysis_term"] in raw_terms else len(raw_terms) - 1,
-        format_func=lambda x: x.upper(),
-    )
+    subject_col = None
+    for c in data["subject_cols"]:
+        if clean_label(c).lower() == selected_subject.lower():
+            subject_col = c
+            break
 
-    avg_col = raw_avg_cols[raw_terms.index(term_choice)]
-    term_subjects = [
-        c for c in working.columns
-        if term_choice in str(c).lower()
-        and c != avg_col
-        and "avg" not in str(c).lower()
-        and "total" not in str(c).lower()
-        and c not in [raw_name_col, raw_stream_col]
-    ]
-    term_subjects = [
-        c for c in term_subjects
-        if pd.to_numeric(working[c], errors="coerce").notna().any()
-    ]
-
-    if not term_subjects:
-        st.warning(f"No subject columns were detected for {term_choice.upper()}.")
+    if subject_col is None:
+        st.warning(f"Subject '{selected_subject}' not found in the results data.")
         st.stop()
 
-    result_names = working[raw_name_col].astype(str).tolist()
-    selected_result_student = st.selectbox("👤 Select student", result_names, key="results_student_select")
-    idx = working.index[working[raw_name_col].astype(str) == selected_result_student].tolist()[0]
-    current = working.loc[idx]
-    st.metric("Stream", str(current[raw_stream_col]))
-    st.markdown(f"### {selected_result_student} — {term_choice.upper()}")
+    term = data.get("analysis_term", "y3t1")
+    st.markdown(f"**{selected_subject} — {selected_class} — {term.upper()}**")
 
-    score_inputs = {}
-    grid = st.columns(3)
-    for i, col in enumerate(term_subjects):
-        value = pd.to_numeric(current[col], errors="coerce")
-        value = 0.0 if pd.isna(value) else float(value)
-        value = max(0.0, min(100.0, value))
-        score_inputs[col] = grid[i % 3].number_input(
-            clean_label(col), min_value=0.0, max_value=100.0, value=value, step=1.0,
-            key=f"result_score_{idx}_{term_choice}_{col}",
+    existing_marks = {}
+    try:
+        rows = supabase.table("marks").select("*").eq("class_name", selected_class).eq("subject_name", selected_subject).eq("term", term).execute().data or []
+        for r in rows:
+            existing_marks[str(r["student_username"])] = r
+    except Exception:
+        pass
+
+    marks_input = {}
+    for _, srow in class_df.iterrows():
+        student_name = str(srow[data["name_col"]])
+        adm = str(srow[data["admission_col"]]) if "admission_col" in data else student_name
+        if adm in existing_marks and existing_marks[adm].get("mark") is not None:
+            current = float(existing_marks[adm]["mark"])
+        else:
+            current = float(srow[subject_col]) if pd.notna(srow[subject_col]) else 0.0
+        marks_input[adm] = st.number_input(
+            f"{student_name} ({adm})",
+            min_value=0.0, max_value=100.0,
+            value=current, step=1.0,
+            key=f"mark_{adm}_{selected_subject}"
         )
 
-    proposed_total, maximum_marks, proposed_average = result_summary(score_inputs.values())
-    a, b, c, d = st.columns(4)
-    a.metric("Total Marks", f"{proposed_total:.1f} / {maximum_marks}")
-    b.metric("Percentage / Average", f"{proposed_average:.1f}%")
-    c.metric("Overall Grade", grade(proposed_average))
-    old_avg = pd.to_numeric(current[avg_col], errors="coerce")
-    old_avg = 0.0 if pd.isna(old_avg) else float(old_avg)
-    d.metric("Previous Average", f"{old_avg:.1f}%")
+    col_a, col_b = st.columns(2)
+    with col_a:
+        save_draft = st.button("💾 Save Draft", use_container_width=True)
+    with col_b:
+        submit_marks = st.button("✅ Submit for Approval", type="primary", use_container_width=True)
 
-    if st.button("💾 Save Academic Results", type="primary", use_container_width=True, key="save_academic_results"):
-        for col, value in score_inputs.items():
-            working.loc[idx, col] = value
-        working.loc[idx, avg_col] = proposed_average
-        st.session_state.raw_data = working
-        st.session_state.data = prepare_data(working, data["analysis_term"])
-        save_results_store(working)
-        st.success(f"Saved {term_choice.upper()} results. Average: {proposed_average:.1f}%. Saved to cloud.")
-        st.rerun()
+    def save_marks(status_value):
+        saved = 0
+        for adm, value in marks_input.items():
+            row = class_df[class_df[data["admission_col"]].astype(str) == adm] if "admission_col" in data else class_df[class_df[data["name_col"]].astype(str) == adm]
+            if row.empty:
+                continue
+            sname = str(row.iloc[0][data["name_col"]])
+            payload = {
+                "student_username": adm,
+                "student_name": sname,
+                "class_name": selected_class,
+                "subject_name": selected_subject,
+                "term": term,
+                "mark": float(value),
+                "status": status_value,
+                "submitted_by": st.session_state.get("username"),
+                "submitted_at": datetime.now().isoformat() if status_value == "submitted" else None,
+                "updated_at": datetime.now().isoformat(),
+            }
+            try:
+                supabase.table("marks").upsert(payload, on_conflict="student_username,subject_name,term").execute()
+                saved += 1
+            except Exception as e:
+                st.error(f"Failed to save {adm}: {e}")
+        return saved
 
-    st.markdown("### 📊 Current subject results")
-    current_rows = []
-    for col in term_subjects:
-        raw_score = pd.to_numeric(working.loc[idx, col], errors="coerce")
-        score = 0.0 if pd.isna(raw_score) else float(raw_score)
-        current_rows.append({"Subject": clean_label(col), "Mark": score})
-    st.dataframe(pd.DataFrame(current_rows), use_container_width=True, hide_index=True)
-    current_total = sum(row["Mark"] for row in current_rows)
-    current_max = len(current_rows) * 100
-    current_pct = (current_total / current_max * 100) if current_max else 0.0
-    st.markdown(f"**Total Marks:** {current_total:.1f} / {current_max} &nbsp;&nbsp; **Average:** {current_pct:.1f}% &nbsp;&nbsp; **Grade:** {grade(current_pct)}")
+    if save_draft:
+        saved = save_marks("draft")
+        st.success(f"✅ Saved {saved} marks as draft.")
+
+    if submit_marks:
+        saved = save_marks("submitted")
+        st.success(f"✅ Submitted {saved} marks for Exams Officer approval.")
+        st.info("Once submitted, you cannot edit these marks. Contact the Exams Officer to reject and unlock if correction is needed.")
 
 
 # ============================================================
@@ -5432,7 +5862,7 @@ elif page == "Streams":
 elif page == "Master Merit List":
     st.subheader("🏆 Master School Merit List")
     st.caption(
-        f"{st.session_state.school_name} • {data['analysis_term'].upper()} • "
+        f"{st.session_state.school_name} • {data['analysis_term_label']} • "
         f"Academic Year {st.session_state.get('academic_year', '')}"
     )
 
@@ -5496,7 +5926,7 @@ elif page == "Master Merit List":
     st.download_button(
         "⬇️ Download Complete Master Merit PDF",
         data=master_pdf.getvalue(),
-        file_name=f"Master_Merit_{data['analysis_term'].upper()}.pdf",
+        file_name=f"Master_Merit_{data['analysis_term_label']}.pdf",
         mime="application/pdf",
         use_container_width=True
     )
@@ -8365,32 +8795,44 @@ For **every term**, the app expects 3 types of columns:
             "the app displays whatever you type."
         )
 
+        
         st.divider()
         st.markdown("### 📥 Download Excel Template")
         st.write("Get a ready-to-fill Excel file with all the correct column names.")
 
         if st.button("📄 Prepare Excel Template", type="primary"):
+
             template_data = {
                 "name": ["JOHN MWANGI", "MARY NJERI"],
                 "stream": ["FORM 2 EAST", "FORM 1 WEST"],
                 "admission number": ["1234", "1235"],
-                "y1t1maths": [72, 68],
-                "y1t1english": [68, 74],
-                "y1t1biology": [75, 78],
-                "y1t1totals": [215, 220],
-                "y1t1_avg": [71.7, 73.3],
-                "y1t2maths": [78, 70],
-                "y1t2english": [74, 76],
-                "y1t2biology": [80, 82],
-                "y1t2totals": [232, 228],
-                "y1t2_avg": [77.3, 76.0],
-                "y2t1maths": [82, 74],
-                "y2t1english": [78, 78],
-                "y2t1biology": [85, 80],
-                "y2t1totals": [245, 232],
-                "y2t1_avg": [81.7, 77.3],
+
+                # FORM 1 - TERM 1
+                "f1t1maths": [72, 68],
+                "f1t1english": [68, 74],
+                "f1t1biology": [75, 78],
+                "f1t1totals": [215, 220],
+                "f1t1_avg": [71.7, 73.3],
+
+                # FORM 1 - TERM 2
+                "f1t2maths": [78, 70],
+                "f1t2english": [74, 76],
+                "f1t2biology": [80, 82],
+                "f1t2totals": [232, 228],
+                "f1t2_avg": [77.3, 76.0],
+
+                # FORM 2 - TERM 1
+                "f2t1maths": [82, 74],
+                "f2t1english": [78, 78],
+                "f2t1biology": [85, 80],
+                "f2t1totals": [245, 232],
+                "f2t1_avg": [81.7, 77.3],
             }
+
             template_df = pd.DataFrame(template_data)
+
+            # Continue with your existing Excel generation and download code here.
+
             buf = io.BytesIO()
             with pd.ExcelWriter(buf, engine="openpyxl") as writer:
                 template_df.to_excel(writer, index=False, sheet_name="Student Results")
@@ -8979,7 +9421,7 @@ For **every term**, the app expects 3 types of columns:
             st.write("### Current data")
             st.write(f"**File:** {st.session_state.raw_file_name or 'No file loaded'}")
             if data is not None:
-                st.write(f"**Analysis term:** {data['analysis_term'].upper()}")
+                st.write(f"**Analysis term:** {data['analysis_term_label']}")
                 st.write(f"**Students:** {len(df)}")
                 st.write(f"**Streams:** {df[stream_col].nunique()}")
 
@@ -9158,31 +9600,30 @@ For **every term**, the app expects 3 types of columns:
                 # ============================================================
         # TAB 14: Bulk Import
     # ============================================================
-    with tab_bulk:
-        if st.session_state.user_role not in ["admin", "exams"]:
-            st.info("🔒 Only administrators and examination officers can bulk-import accounts.")
-        else:
-            st.subheader("📦 Master Bulk Imports")
-            # ... rest of the code ...
-            st.info("Download the template, fill it out, and upload it here. This single file will create accounts, assign roles, and generate passwords.")
+            with tab_bulk:
+                if st.session_state.user_role not in ["admin", "exams"]:
+                    st.info("🔒 Only administrators and examination officers can bulk-import accounts.")
+                else:
+                    st.subheader("📦 Master Bulk Imports")
+                    st.info("Download the templates, fill them out, and upload them here.")
             
-            col1, col2 = st.columns(2)
+                    col1, col2 = st.columns(2)
 
-            # --- TEMPLATE 1: TEACHERS, CLASSES & SUBJECTS ---
+            # --- TEMPLATE 1: TEACHERS, CLASSES, SUBJECTS, ROOMS ---
             with col1:
                 st.markdown("### 👨‍🏫 Master Setup Template")
-                st.write("Creates teacher accounts, registers classes, and defines subjects with their weekly periods.")
+                st.write("Creates teacher accounts, registers classes, subjects, and rooms.")
                 
-                # 1. The Download Template (SINGLE TAB - 3 SECTIONS)
                 teacher_data = {
-                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "", "SUBJECTS:", "Maths", "Biology", "", "ROOMS:", "Science Lab", "Computer Lab"],
+                    "Teacher ID": ["TCH001", "TCH002", "", "CLASSES:", "Form 1 East", "Form 1 West", "", "SUBJECTS:", "Maths", "English", "", "ROOMS:", "Science Lab", "Computer Lab"],
                     "Teacher Name": ["John Kamau", "Mary Wanjiru", "", "", "", "", "", "", "", "", "", "", "", ""],
                     "Subject": ["Maths, Physics", "English", "", "", "", "", "", "", "", "", "", "", "Biology, Chemistry", "Computer Studies"],
+                    "Role": ["class_teacher", "subject_teacher", "", "", "", "", "", "", "", "", "", "", "", ""],
+                    "Assigned Class": ["Form 1 East", "", "", "", "", "", "", "", "", "", "", "", "", ""],
                     "Periods/Week": ["", "", "", "", "", "", "", "", "5", "4", "", "", "2", "1"]
                 }
                 
                 df_template = pd.DataFrame(teacher_data)
-                
                 buffer_t = io.BytesIO()
                 with pd.ExcelWriter(buffer_t, engine='xlsxwriter') as writer:
                     df_template.to_excel(writer, index=False, sheet_name='Master Setup')
@@ -9195,9 +9636,8 @@ For **every term**, the app expects 3 types of columns:
                     use_container_width=True
                 )
                 
-                # 2. The Upload Area
                 st.markdown("**Upload Filled Master Setup File:**")
-                uploaded_teachers = st.file_uploader("Choose Excel File", type=["xlsx"], key="teacher_upload")
+                uploaded_teachers = st.file_uploader("Choose Master Setup Excel", type=["xlsx"], key="teacher_upload")
                 if uploaded_teachers:
                     st.success("File loaded. Click below to process.")
                     if st.button("Process Master Upload", type="primary"):
@@ -9218,10 +9658,54 @@ For **every term**, the app expects 3 types of columns:
                                 for err in result["errors"]:
                                     st.write(err)
 
-            # --- TEMPLATE 2: STUDENTS & PARENTS (Leave as is) ---
+            # --- TEMPLATE 2: STUDENTS & PARENTS ---
             with col2:
                 st.markdown("### 👨‍🎓 Student & Parent Template")
-                # ... (Your existing student template code goes here) ...
-            
+                st.write("Creates student and parent accounts, links them, and feeds the Clerk/Matron.")
+                
+                student_data = {
+                    "Admission No": ["1023", "1024"],
+                    "Student Name": ["John Mwangi", "Mary Njeri"],
+                    "Class/Stream": ["Form 1 East", "Form 2 West"],
+                    "Parent Name": ["David Mwangi", "Jane Njeri"],
+                    "Parent Phone": ["0712345678", "0723456789"],
+                    "Parent Email": ["david@email.com", "jane@email.com"]
+                }
+                df_students = pd.DataFrame(student_data)
+                buffer_s = io.BytesIO()
+                with pd.ExcelWriter(buffer_s, engine='xlsxwriter') as writer:
+                    df_students.to_excel(writer, index=False, sheet_name='Students')
+                
+                st.download_button(
+                    label="📥 Download Student Template",
+                    data=buffer_s.getvalue(),
+                    file_name="Master_Student_Template.xlsx",
+                    mime="application/vnd.ms-excel",
+                    use_container_width=True
+                )
+                
+                st.markdown("**Upload Filled Student File:**")
+                uploaded_students = st.file_uploader("Choose Student Excel", type=["xlsx"], key="student_upload")
+                if uploaded_students:
+                    st.success("File loaded. Click below to process.")
+                    if st.button("Process Student Upload", type="primary"):
+                        with st.spinner("Creating Student and Parent accounts..."):
+                            df_s = pd.read_excel(uploaded_students)
+                            result = process_master_student_upload(df_s)
+                            
+                            if result["created"]:
+                                st.success(f"✅ Successfully created {len(result['created'])} accounts!")
+                                excel_data = generate_credentials_excel(result["created"])
+                                st.download_button(
+                                    label="📥 Download Passwords (Excel)",
+                                    data=excel_data,
+                                    file_name="Student_Parent_Passwords.xlsx",
+                                    mime="application/vnd.ms-excel"
+                                )
+                            if result["errors"]:
+                                st.error("Some rows failed to upload:")
+                                for err in result["errors"]:
+                                    st.write(err)
+
             st.divider()
             st.success("✅ All data is stored in Supabase — it persists across app restarts.")
