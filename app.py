@@ -6097,269 +6097,379 @@ elif page == "Student Records":
 # ACADEMIC RESULTS
 # ============================================================
 
+
+# ============================================================
+# ACADEMIC RESULTS
+# ============================================================
+
 elif page == "Academic Results":
+
     if st.session_state.data is None:
         st.warning("Please upload and load data first.")
         st.stop()
 
-    # Defaults (so variables always exist)
+    # --------------------------------------------------------
+    # INITIALISE RESULTS DATA
+    # --------------------------------------------------------
+    data = st.session_state.data
+    df = data["df"]
+
     is_class_teacher = False
     assigned_class = None
     my_subjects = []
+    assignments = []
+    teacher_tt_id = None
 
+    # --------------------------------------------------------
+    # IDENTIFY TEACHER AND LOAD TIMETABLE ASSIGNMENTS
+    # --------------------------------------------------------
     if st.session_state.user_role == "teacher":
-        try:
-            user_rec = supabase.table("users").select(
-                "teacher_type, assigned_class, student_name"
-            ).eq("username", st.session_state.username).execute().data
-            if user_rec:
-                is_class_teacher = user_rec[0].get("teacher_type") == "class_teacher"
-                assigned_class = user_rec[0].get("assigned_class")
-        except Exception:
-            pass
+
+        teacher_name = st.session_state.get("student_name", "")
 
         try:
-            tt_t = supabase.table("tt_teachers").select("subjects_taught").eq(
-                "full_name", st.session_state.get("student_name", "")
-            ).execute().data
-            if tt_t and tt_t[0].get("subjects_taught"):
-                my_subjects = [
-                    s.strip() for s in tt_t[0]["subjects_taught"].split(",") if s.strip()
-                ]
-        except Exception:
-            pass
+            tt_t = (
+                supabase.table("tt_teachers")
+                .select("id, full_name, subjects_taught")
+                .eq("full_name", teacher_name)
+                .execute()
+                .data or []
+            )
 
-    
-data = st.session_state.data
-df = data["df"]
+            if tt_t:
+                teacher_tt_id = tt_t[0]["id"]
 
-# ============================================================
-# CLASS TEACHER: READ-ONLY CLASS REVIEW
-# ============================================================
-if is_class_teacher:
+                if tt_t[0].get("subjects_taught"):
+                    my_subjects = [
+                        s.strip()
+                        for s in tt_t[0]["subjects_taught"].split(",")
+                        if s.strip()
+                    ]
 
-    if not assigned_class:
-        st.error("Your account is marked as Class Teacher, but no class is assigned.")
+                assignments = (
+                    supabase.table("tt_class_teacher")
+                    .select("class_name, subject_name")
+                    .eq("teacher_id", teacher_tt_id)
+                    .execute()
+                    .data or []
+                )
+
+        except Exception as e:
+            st.error(f"Could not retrieve teacher assignments: {e}")
+            st.stop()
+
+    # --------------------------------------------------------
+    # CLASS TEACHER: READ-ONLY REVIEW
+    # --------------------------------------------------------
+    if is_class_teacher:
+
+        if not assigned_class:
+            st.error("Your account has no assigned class.")
+            st.stop()
+
+        st.subheader(f"📊 Class Review — {assigned_class}")
+
+        st.info(
+            "You can view all subjects and student performance "
+            "in your assigned class, but cannot edit marks."
+        )
+
+        allowed = []
+
+        try:
+            students_in_class = (
+                supabase.table("students")
+                .select("username")
+                .eq("class_name", assigned_class)
+                .execute()
+                .data or []
+            )
+
+            allowed = [
+                str(s["username"]).strip()
+                for s in students_in_class
+                if s.get("username")
+            ]
+
+        except Exception as e:
+            st.warning(f"Could not retrieve student registry: {e}")
+
+        if "admission_col" in data and allowed:
+
+            class_df = df[
+                df[data["admission_col"]]
+                .astype(str)
+                .str.strip()
+                .isin(allowed)
+            ]
+
+        elif "stream_col" in data:
+
+            class_df = df[
+                df[data["stream_col"]]
+                .astype(str)
+                .str.strip()
+                .str.lower()
+                == str(assigned_class).strip().lower()
+            ]
+
+        else:
+            st.error("Cannot identify the student class column.")
+            st.stop()
+
+        if class_df.empty:
+            st.warning(f"No students found in {assigned_class}.")
+            st.stop()
+
+        display_cols = (
+            [data["name_col"]] + data["subject_cols"]
+        )
+
+        display_cols = [
+            c for c in display_cols
+            if c in class_df.columns
+        ]
+
+        st.dataframe(
+            class_df[display_cols],
+            use_container_width=True,
+            hide_index=True
+        )
+
         st.stop()
 
-    st.subheader(f"📊 Class Review — {assigned_class}")
-
-    st.info(
-        "You are a Class Teacher. You can view all subjects and student "
-        "performance in your assigned class, but cannot edit marks here."
+    # --------------------------------------------------------
+    # SUBJECT TEACHER: MARK ENTRY
+    # --------------------------------------------------------
+    st.subheader("📝 Enter Marks")
+    st.caption(
+        "Select your assigned class and subject, enter marks, "
+        "then submit for approval."
     )
 
-    # Always initialise allowed before attempting the database query.
-    allowed = []
+    if st.session_state.user_role != "teacher":
+        st.error("This mark-entry section is for teachers only.")
+        st.stop()
 
+    if not teacher_tt_id:
+        st.error("Your teacher profile could not be found in the timetable.")
+        st.stop()
+
+    if not assignments:
+        st.error("No classes or subjects have been assigned to your account.")
+        st.stop()
+
+    # --------------------------------------------------------
+    # SELECT ASSIGNED CLASS
+    # --------------------------------------------------------
+    my_classes = sorted({
+        a["class_name"]
+        for a in assignments
+        if a.get("class_name")
+    })
+
+    if not my_classes:
+        st.error("No classes are assigned to this teacher.")
+        st.stop()
+
+    selected_class = st.selectbox(
+        "Select Class",
+        my_classes
+    )
+
+    # --------------------------------------------------------
+    # SELECT SUBJECT ASSIGNED TO THIS CLASS
+    # --------------------------------------------------------
+    my_class_subjects = sorted({
+        a["subject_name"]
+        for a in assignments
+        if a.get("class_name") == selected_class
+        and a.get("subject_name")
+    })
+
+    if not my_class_subjects:
+        st.warning("No subjects assigned to you in this class.")
+        st.stop()
+
+    selected_subject = st.selectbox(
+        "Select Subject",
+        my_class_subjects
+    )
+
+    # --------------------------------------------------------
+    # GET STUDENTS IN SELECTED CLASS
+    # --------------------------------------------------------
     try:
         students_in_class = (
             supabase.table("students")
-            .select("username")
-            .eq("class_name", assigned_class)
+            .select("username, student_full_name")
+            .eq("class_name", selected_class)
             .execute()
             .data or []
         )
 
-        allowed = [
+        allowed_usernames = {
             str(s["username"]).strip()
             for s in students_in_class
             if s.get("username")
-        ]
+        }
 
     except Exception as e:
-        st.warning(f"Could not retrieve class student registry: {e}")
+        st.error(f"Could not retrieve students: {e}")
+        st.stop()
 
-    # Match students using admission number / username where available.
-    if "admission_col" in data and allowed:
+    if "admission_col" in data and allowed_usernames:
 
         class_df = df[
             df[data["admission_col"]]
             .astype(str)
             .str.strip()
-            .isin(allowed)
+            .isin(allowed_usernames)
         ]
 
-    # Fallback: match by class / stream column.
     elif "stream_col" in data:
 
-        stream_column = data["stream_col"]
-
         class_df = df[
-            df[stream_column]
+            df[data["stream_col"]]
             .astype(str)
             .str.strip()
             .str.lower()
-            == str(assigned_class).strip().lower()
+            == str(selected_class).strip().lower()
         ]
 
     else:
-        st.error("Cannot identify the student class column in the results data.")
+        st.error("Cannot identify the student class column in results.")
         st.stop()
 
     if class_df.empty:
-        st.warning(f"No students found in {assigned_class}.")
+        st.warning(f"No students found in {selected_class}.")
         st.stop()
 
-    display_cols = [
-        data["name_col"]
-    ] + data["subject_cols"]
-
-    display_cols = [
-        col for col in display_cols
-        if col in class_df.columns
-    ]
-
-    st.dataframe(
-        class_df[display_cols],
-        use_container_width=True,
-        hide_index=True
-    )
-
-    st.stop()
-
-
-# ============================================================
-# SUBJECT TEACHER: EDITABLE MARK ENTRY
-# ============================================================
-st.subheader("📝 Enter Marks")
-st.caption("Select a class and subject, enter marks, then submit for approval.")
-
-
-        # ============================================================
-# SUBJECT TEACHER: EDITABLE MARK ENTRY
-# ============================================================
-st.subheader("📝 Enter Marks")
-st.caption("Select a class and subject, enter marks, then submit for approval.")
-
-
-# Get this teacher's assignments from timetable
-try:
-    tt_t = (
-        supabase.table("tt_teachers")
-        .select("id, subjects_taught")
-        .eq("full_name", st.session_state.get("student_name", ""))
-        .execute()
-        .data or []
-    )
-
-    teacher_tt_id = tt_t[0]["id"] if tt_t else None
-
-    if teacher_tt_id:
-        assignments = (
-            supabase.table("tt_class_teacher")
-            .select("class_name, subject_name")
-            .eq("teacher_id", teacher_tt_id)
-            .execute()
-            .data or []
-        )
-    else:
-        assignments = []
-
-except Exception as e:
-    assignments = []
-    st.warning(f"Could not retrieve teacher assignments: {e}")
-
-my_classes = sorted(
-    set(a["class_name"] for a in assignments if a.get("class_name"))
-)
-
-classes = (
-    my_classes
-    if my_classes
-    else sorted(df[data["stream_col"]].astype(str).unique().tolist())
-)
-
-
-# Get students in this class from the students table
-try:
-    students_in_class = (
-        supabase.table("students")
-        .select("username, student_full_name")
-        .eq("class_name", selected_class)
-        .execute()
-        .data or []
-    )
-
-    allowed_usernames = [
-        str(s["username"]).strip()
-        for s in students_in_class
-        if s.get("username")
-    ]
-
-except Exception:
-    allowed_usernames = []
-
-if allowed_usernames and "admission_col" in data:
-    class_df = df[
-        df[data["admission_col"]]
-        .astype(str)
-        .str.strip()
-        .isin(allowed_usernames)
-    ]
-else:
-    class_df = df[
-        df[data["stream_col"]]
-        .astype(str)
-        .str.strip()
-        .str.lower()
-        == str(selected_class).strip().lower()
-    ]
-
-if class_df.empty:
-    st.warning(f"No students found in {selected_class}.")
-    st.stop()
-
-
+    # --------------------------------------------------------
+    # IDENTIFY SUBJECT COLUMN
+    # --------------------------------------------------------
     subject_col = None
+
     for c in data["subject_cols"]:
         if clean_label(c).lower() == selected_subject.lower():
             subject_col = c
             break
 
     if subject_col is None:
-        st.warning(f"Subject '{selected_subject}' not found in the results data.")
+        st.error(
+            f"Subject '{selected_subject}' was not found in the results data."
+        )
         st.stop()
 
+    # --------------------------------------------------------
+    # TERM AND EXISTING MARKS
+    # --------------------------------------------------------
     term = data.get("analysis_term", "y3t1")
-    st.markdown(f"**{selected_subject} — {selected_class} — {term.upper()}**")
+
+    st.markdown(
+        f"**{selected_subject} — {selected_class} — {term.upper()}**"
+    )
 
     existing_marks = {}
-    try:
-        rows = supabase.table("marks").select("*").eq("class_name", selected_class).eq("subject_name", selected_subject).eq("term", term).execute().data or []
-        for r in rows:
-            existing_marks[str(r["student_username"])] = r
-    except Exception:
-        pass
 
-    marks_input = {}
-    for _, srow in class_df.iterrows():
-        student_name = str(srow[data["name_col"]])
-        adm = str(srow[data["admission_col"]]) if "admission_col" in data else student_name
-        if adm in existing_marks and existing_marks[adm].get("mark") is not None:
-            current = float(existing_marks[adm]["mark"])
-        else:
-            current = float(srow[subject_col]) if pd.notna(srow[subject_col]) else 0.0
-        marks_input[adm] = st.number_input(
-            f"{student_name} ({adm})",
-            min_value=0.0, max_value=100.0,
-            value=current, step=1.0,
-            key=f"mark_{adm}_{selected_subject}"
+    try:
+        rows = (
+            supabase.table("marks")
+            .select("*")
+            .eq("class_name", selected_class)
+            .eq("subject_name", selected_subject)
+            .eq("term", term)
+            .execute()
+            .data or []
         )
 
-    col_a, col_b = st.columns(2)
-    with col_a:
-        save_draft = st.button("💾 Save Draft", use_container_width=True)
-    with col_b:
-        submit_marks = st.button("✅ Submit for Approval", type="primary", use_container_width=True)
+        for r in rows:
+            existing_marks[str(r["student_username"])] = r
 
+    except Exception as e:
+        st.error(f"Could not retrieve existing marks: {e}")
+        st.stop()
+
+    # --------------------------------------------------------
+    # ENTER STUDENT MARKS
+    # --------------------------------------------------------
+    marks_input = {}
+
+    for _, srow in class_df.iterrows():
+
+        student_name = str(srow[data["name_col"]])
+
+        adm = (
+            str(srow[data["admission_col"]]).strip()
+            if "admission_col" in data
+            else student_name
+        )
+
+        if (
+            adm in existing_marks
+            and existing_marks[adm].get("mark") is not None
+        ):
+            current = float(existing_marks[adm]["mark"])
+
+        else:
+            current = (
+                float(srow[subject_col])
+                if pd.notna(srow[subject_col])
+                else 0.0
+            )
+
+        marks_input[adm] = st.number_input(
+            f"{student_name} ({adm})",
+            min_value=0.0,
+            max_value=100.0,
+            value=current,
+            step=1.0,
+            key=f"mark_{adm}_{selected_subject}_{term}"
+        )
+
+    # --------------------------------------------------------
+    # SAVE AND SUBMIT BUTTONS
+    # --------------------------------------------------------
+    col_a, col_b = st.columns(2)
+
+    with col_a:
+        save_draft = st.button(
+            "💾 Save Draft",
+            use_container_width=True
+        )
+
+    with col_b:
+        submit_marks = st.button(
+            "✅ Submit for Approval",
+            type="primary",
+            use_container_width=True
+        )
+
+    # --------------------------------------------------------
+    # SAVE MARKS FUNCTION
+    # --------------------------------------------------------
     def save_marks(status_value):
+
         saved = 0
+
         for adm, value in marks_input.items():
-            row = class_df[class_df[data["admission_col"]].astype(str) == adm] if "admission_col" in data else class_df[class_df[data["name_col"]].astype(str) == adm]
+
+            if "admission_col" in data:
+                row = class_df[
+                    class_df[data["admission_col"]]
+                    .astype(str)
+                    .str.strip() == adm
+                ]
+            else:
+                row = class_df[
+                    class_df[data["name_col"]].astype(str) == adm
+                ]
+
             if row.empty:
                 continue
+
             sname = str(row.iloc[0][data["name_col"]])
+
             payload = {
                 "student_username": adm,
                 "student_name": sname,
@@ -6369,24 +6479,50 @@ if class_df.empty:
                 "mark": float(value),
                 "status": status_value,
                 "submitted_by": st.session_state.get("username"),
-                "submitted_at": datetime.now().isoformat() if status_value == "submitted" else None,
+                "submitted_at": (
+                    datetime.now().isoformat()
+                    if status_value == "submitted"
+                    else None
+                ),
                 "updated_at": datetime.now().isoformat(),
             }
+
             try:
-                supabase.table("marks").upsert(payload, on_conflict="student_username,subject_name,term").execute()
+                supabase.table("marks").upsert(
+                    payload,
+                    on_conflict="student_username,subject_name,term"
+                ).execute()
+
                 saved += 1
+
             except Exception as e:
                 st.error(f"Failed to save {adm}: {e}")
+
         return saved
 
+    # --------------------------------------------------------
+    # HANDLE BUTTON ACTIONS
+    # --------------------------------------------------------
     if save_draft:
+
         saved = save_marks("draft")
+
         st.success(f"✅ Saved {saved} marks as draft.")
 
     if submit_marks:
+
         saved = save_marks("submitted")
-        st.success(f"✅ Submitted {saved} marks for Exams Officer approval.")
-        st.info("Once submitted, you cannot edit these marks. Contact the Exams Officer to reject and unlock if correction is needed.")
+
+        st.success(
+            f"✅ Submitted {saved} marks for Exams Officer approval."
+        )
+
+        st.info(
+            "Once submitted, you cannot edit these marks. "
+            "Contact the Exams Officer to reject and unlock "
+            "them if a correction is needed."
+        )
+
 
 
 # ============================================================
