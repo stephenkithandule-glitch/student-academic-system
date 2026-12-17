@@ -10717,10 +10717,10 @@ For **every term**, the app expects 3 types of columns:
                                 st.success(f"✅ Successfully created {len(result['created'])} accounts!")
                                 excel_data = generate_credentials_excel(result["created"])
                                 st.download_button(
-                                    label="📥 Download Passwords (Excel)",
+                                    label="Download Credentials",
                                     data=excel_data,
-                                    file_name="Student_Parent_Passwords.xlsx",
-                                    mime="application/vnd.ms-excel"
+                                    file_name="Student_Parent_Credentials.csv",
+                                    mime="text/csv"
                                 )
                             if result["errors"]:
                                 st.error("Some rows failed to upload:")
