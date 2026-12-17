@@ -6712,25 +6712,25 @@ elif page == "Academic Results":
 
     for _, srow in class_df.iterrows():
 
-    student_name = srow["student_name"]
-    adm = srow["admission_number"]
-
-    if (
-        adm in existing_marks
-        and existing_marks[adm].get("mark") is not None
-    ):
-        current = float(existing_marks[adm]["mark"])
-    else:
-        current = 0.0
-
-    marks_input[adm] = st.number_input(
-        f"{student_name} ({adm})",
-        min_value=0.0,
-        max_value=100.0,
-        value=current,
-        step=1.0,
-        key=f"mark_{adm}_{selected_subject}_{term}"
-    )
+        student_name = srow["student_name"]
+        adm = srow["admission_number"]
+    
+        if (
+            adm in existing_marks
+            and existing_marks[adm].get("mark") is not None
+        ):
+            current = float(existing_marks[adm]["mark"])
+        else:
+            current = 0.0
+    
+        marks_input[adm] = st.number_input(
+            f"{student_name} ({adm})",
+            min_value=0.0,
+            max_value=100.0,
+            value=current,
+            step=1.0,
+            key=f"mark_{adm}_{selected_subject}_{term}"
+        )
 
     # --------------------------------------------------------
     # SAVE AND SUBMIT BUTTONS
