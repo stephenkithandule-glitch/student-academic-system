@@ -6244,16 +6244,17 @@ try:
 
     teacher_tt_id = tt_t[0]["id"] if tt_t else None
 
-    if teacher_tt_id:
-        assignments = (
-            supabase.table("tt_class_teacher")
-            .select("class_name, subject_name")
-            .eq("teacher_id", teacher_tt_id)
-            .execute()
-            .data or []
-        )
-    else:
-        assignments = []
+    
+if teacher_tt_id:
+    assignments = (
+        supabase.table("tt_class_teacher")
+        .select("class_name, subject_name")
+        .eq("teacher_id", teacher_tt_id)
+        .execute()
+        .data or []
+    )
+else:
+    assignments = []
 
 except Exception:
     assignments = []
@@ -6267,22 +6268,46 @@ classes = (
     if my_classes
     else sorted(df[data["stream_col"]].astype(str).unique().tolist())
 )
-    
-    # Get students in this class from the students table
-    try:
-        students_in_class = supabase.table("students").select("username, student_full_name").eq("class_name", selected_class).execute().data or []
-        allowed_usernames = [str(s["username"]) for s in students_in_class]
-    except Exception:
-        allowed_usernames = []
-    
-    if allowed_usernames and "admission_col" in data:
-        class_df = df[df[data["admission_col"]].astype(str).isin(allowed_usernames)]
-    else:
-        class_df = df[df[data["stream_col"]].astype(str).str.lower() == str(selected_class).lower()]
-    
-    if class_df.empty:
-        st.warning(f"No students found in {selected_class}.")
-        st.stop()
+
+# Get students in this class from the students table
+try:
+    students_in_class = (
+        supabase.table("students")
+        .select("username, student_full_name")
+        .eq("class_name", selected_class)
+        .execute()
+        .data or []
+    )
+
+    allowed_usernames = [
+        str(s["username"]).strip()
+        for s in students_in_class
+        if s.get("username")
+    ]
+
+except Exception:
+    allowed_usernames = []
+
+if allowed_usernames and "admission_col" in data:
+    class_df = df[
+        df[data["admission_col"]]
+        .astype(str)
+        .str.strip()
+        .isin(allowed_usernames)
+    ]
+else:
+    class_df = df[
+        df[data["stream_col"]]
+        .astype(str)
+        .str.strip()
+        .str.lower()
+        == str(selected_class).strip().lower()
+    ]
+
+if class_df.empty:
+    st.warning(f"No students found in {selected_class}.")
+    st.stop()
+
 
     subject_col = None
     for c in data["subject_cols"]:
