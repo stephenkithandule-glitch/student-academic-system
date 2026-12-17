@@ -6792,8 +6792,8 @@ elif page == "Academic Results":
             use_container_width=True
         )
 
-    # --------------------------------------------------------
-    # SAVE MARKS FUNCTION
+        # --------------------------------------------------------
+    # SAVE MARKS USING MASTER STUDENT REGISTRY
     # --------------------------------------------------------
     def save_marks(status_value):
 
@@ -6801,25 +6801,22 @@ elif page == "Academic Results":
 
         for adm, value in marks_input.items():
 
-            if "admission_col" in data:
-                row = class_df[
-                    class_df[data["admission_col"]]
-                    .astype(str)
-                    .str.strip() == adm
-                ]
-            else:
-                row = class_df[
-                    class_df[data["name_col"]].astype(str) == adm
-                ]
+            row = class_df[
+                class_df["admission_number"].astype(str).str.strip()
+                == str(adm).strip()
+            ]
 
             if row.empty:
+                st.warning(
+                    f"Student {adm} was not found in the class register."
+                )
                 continue
 
-            sname = str(row.iloc[0][data["name_col"]])
+            student_name = str(row.iloc[0]["student_name"])
 
             payload = {
-                "student_username": adm,
-                "student_name": sname,
+                "student_username": str(adm),
+                "student_name": student_name,
                 "class_name": selected_class,
                 "subject_name": selected_subject,
                 "term": term,
