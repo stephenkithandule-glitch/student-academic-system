@@ -6129,32 +6129,102 @@ elif page == "Academic Results":
         except Exception:
             pass
 
-    data = st.session_state.data
-    df = data["df"]
+    
+data = st.session_state.data
+df = data["df"]
 
-    if is_class_teacher and assigned_class:
-        
-        st.subheader(f"📊 Class Review — {assigned_class}")
-        st.info("You are a Class Teacher. You can view all subjects for your class but cannot edit marks.")
-        
-        try:
-            students_in_class = supabase.table("students").select("username").eq("class_name", assigned_class).execute().data or []
-            allowed = [str(s["username"]) for s in students_in_class]
-        except Exception:
-            allowed = []
-    
-    if allowed and "admission_col" in data:
-        class_df = df[df[data["admission_col"]].astype(str).isin(allowed)]
+# ============================================================
+# CLASS TEACHER: READ-ONLY CLASS REVIEW
+# ============================================================
+if is_class_teacher:
+
+    if not assigned_class:
+        st.error("Your account is marked as Class Teacher, but no class is assigned.")
+        st.stop()
+
+    st.subheader(f"📊 Class Review — {assigned_class}")
+
+    st.info(
+        "You are a Class Teacher. You can view all subjects and student "
+        "performance in your assigned class, but cannot edit marks here."
+    )
+
+    # Always initialise allowed before attempting the database query.
+    allowed = []
+
+    try:
+        students_in_class = (
+            supabase.table("students")
+            .select("username")
+            .eq("class_name", assigned_class)
+            .execute()
+            .data or []
+        )
+
+        allowed = [
+            str(s["username"]).strip()
+            for s in students_in_class
+            if s.get("username")
+        ]
+
+    except Exception as e:
+        st.warning(f"Could not retrieve class student registry: {e}")
+
+    # Match students using admission number / username where available.
+    if "admission_col" in data and allowed:
+
+        class_df = df[
+            df[data["admission_col"]]
+            .astype(str)
+            .str.strip()
+            .isin(allowed)
+        ]
+
+    # Fallback: match by class / stream column.
+    elif "stream_col" in data:
+
+        stream_column = data["stream_col"]
+
+        class_df = df[
+            df[stream_column]
+            .astype(str)
+            .str.strip()
+            .str.lower()
+            == str(assigned_class).strip().lower()
+        ]
+
     else:
-        class_df = df[df[data["stream_col"]].astype(str).str.lower() == str(assigned_class).lower()]
-    
+        st.error("Cannot identify the student class column in the results data.")
+        st.stop()
+
     if class_df.empty:
         st.warning(f"No students found in {assigned_class}.")
         st.stop()
-    
-    display_cols = [data["name_col"]] + data["subject_cols"]
-    st.dataframe(class_df[display_cols], use_container_width=True, hide_index=True)
+
+    display_cols = [
+        data["name_col"]
+    ] + data["subject_cols"]
+
+    display_cols = [
+        col for col in display_cols
+        if col in class_df.columns
+    ]
+
+    st.dataframe(
+        class_df[display_cols],
+        use_container_width=True,
+        hide_index=True
+    )
+
     st.stop()
+
+
+# ============================================================
+# SUBJECT TEACHER: EDITABLE MARK ENTRY
+# ============================================================
+st.subheader("📝 Enter Marks")
+st.caption("Select a class and subject, enter marks, then submit for approval.")
+
 
         # --- SUBJECT TEACHER: EDITABLE MARK ENTRY ---
     st.subheader("📝 Enter Marks")
