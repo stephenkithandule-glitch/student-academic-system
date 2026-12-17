@@ -6663,43 +6663,44 @@ elif page == "Academic Results":
     # --------------------------------------------------------
     
 
-    # --------------------------------------------------------
+        # --------------------------------------------------------
     # TERM AND EXISTING MARKS
     # --------------------------------------------------------
-    # TEMPORARY: Replace with the school's active examination setting term = "y2t1"
-    # --------------------------------------------------------
-# DETERMINE TERM FROM SELECTED CLASS AND SCHOOL SETTINGS
-# --------------------------------------------------------
-import re
 
-form_match = re.search(
-    r"Form\s*(\d+)",
-    selected_class,
-    re.IGNORECASE
-)
+    # DETERMINE TERM FROM SELECTED CLASS AND SCHOOL SETTINGS
+    import re
 
-if not form_match:
-    st.error(f"Cannot determine form from class: {selected_class}")
-    st.stop()
+    form_match = re.search(
+        r"Form\s*(\d+)",
+        selected_class,
+        re.IGNORECASE
+    )
 
-form_number = form_match.group(1)
+    if not form_match:
+        st.error(f"Cannot determine form from class: {selected_class}")
+        st.stop()
 
-current_term = st.session_state.get("current_term", "Term 1")
+    form_number = form_match.group(1)
 
-term_match = re.search(r"(\d+)", str(current_term))
+    current_term = st.session_state.get("current_term", "Term 1")
 
-if not term_match:
-    st.error("The current school term is not configured correctly.")
-    st.stop()
+    term_match = re.search(r"(\d+)", str(current_term))
 
-term_number = term_match.group(1)
+    if not term_match:
+        st.error("The current school term is not configured correctly.")
+        st.stop()
 
-term = f"f{form_number}t{term_number}"
+    term_number = term_match.group(1)
+
+    term = f"f{form_number}t{term_number}"
 
     st.markdown(
         f"**{selected_subject} — {selected_class} — {term.upper()}**"
     )
 
+    # --------------------------------------------------------
+    # RETRIEVE EXISTING MARKS
+    # --------------------------------------------------------
     existing_marks = {}
 
     try:
@@ -6720,8 +6721,9 @@ term = f"f{form_number}t{term_number}"
         st.error(f"Could not retrieve existing marks: {e}")
         st.stop()
 
-        # --------------------------------------------------------
+    # --------------------------------------------------------
     # CONTINUOUS CLASS MARKS REGISTER
+    # --------------------------------------------------------
     # --------------------------------------------------------
     st.markdown("### Class Marks Register")
 
