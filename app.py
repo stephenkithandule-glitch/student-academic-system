@@ -615,6 +615,58 @@ def _bulk_import_periods(df):
             errors.append({"row": idx + 2, "period": str(row.get("period no", "")), "error": str(e)})
 
     return {"created": created, "errors": errors}
+    # ============================================================
+# TEACHER ACCOUNT HELPER FUNCTIONS
+# ============================================================
+
+def get_teachers():
+    try:
+        result = (
+            supabase.table("users")
+            .select("username,student_name")
+            .eq("role", "teacher")
+            .order("username")
+            .execute()
+        )
+        return result.data or []
+    except Exception as e:
+        st.error(f"Could not load teacher accounts: {e}")
+        return []
+
+
+def create_or_update_teacher(username, full_name, password):
+    hashed = hash_password(password)
+
+    existing = (
+        supabase.table("users")
+        .select("username")
+        .eq("username", username)
+        .execute()
+    )
+
+    if existing.data:
+        supabase.table("users").update({
+            "password": hashed,
+            "role": "teacher",
+            "student_name": full_name
+        }).eq("username", username).execute()
+    else:
+        supabase.table("users").insert({
+            "username": username,
+            "password": hashed,
+            "role": "teacher",
+            "student_name": full_name
+        }).execute()
+
+
+def delete_teacher(username):
+    (
+        supabase.table("users")
+        .delete()
+        .eq("username", username)
+        .eq("role", "teacher")
+        .execute()
+    )
 
 
 def _credentials_csv(created_rows):
