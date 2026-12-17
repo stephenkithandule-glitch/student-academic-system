@@ -6804,7 +6804,7 @@ elif page == "Academic Results":
         for _, row in edited_register.iterrows()
     }
 
-    # --------------------------------------------------------
+        # --------------------------------------------------------
     # SAVE AND SUBMIT BUTTONS
     # --------------------------------------------------------
 
@@ -6814,7 +6814,8 @@ elif page == "Academic Results":
         save_draft = st.button(
             "💾 Save Draft",
             use_container_width=True,
-            disabled=register_locked
+            disabled=register_locked,
+            key=f"teacher_save_draft_{selected_class}_{selected_subject}_{term}"
         )
 
     with col_b:
@@ -6822,7 +6823,8 @@ elif page == "Academic Results":
             "✅ Submit for Approval",
             type="primary",
             use_container_width=True,
-            disabled=register_locked
+            disabled=register_locked,
+            key=f"teacher_submit_marks_{selected_class}_{selected_subject}_{term}"
         )
 
     # --------------------------------------------------------
