@@ -6743,37 +6743,44 @@ elif page == "Academic Results":
 
     register_df = pd.DataFrame(register_rows)
     # --------------------------------------------------------
-# CHECK WHETHER MARKS CAN BE EDITED
-# --------------------------------------------------------
 
-existing_statuses = {
-    str(row.get("status", "draft")).lower()
-    for row in existing_marks.values()
-}
+    # --------------------------------------------------------
+    # CHECK WHETHER MARKS CAN BE EDITED
+    # --------------------------------------------------------
 
-register_locked = any(
-    status in ["submitted", "approved"]
-    for status in existing_statuses
-)
+    existing_statuses = {
+        str(row.get("status", "draft")).lower()
+        for row in existing_marks.values()
+    }
 
-if register_locked:
-    st.warning(
-        "This register has been submitted or approved. "
-        "Editing is currently locked."
+    register_locked = any(
+        status in ["submitted", "approved"]
+        for status in existing_statuses
     )
-else:
-    st.info("Draft register: You can edit and save your marks.")
+
+    if register_locked:
+        st.warning(
+            "This register has been submitted or approved. "
+            "Editing is currently locked."
+        )
+
+    else:
+        st.info("Draft register: You can edit and save your marks.")
+
+    # --------------------------------------------------------
+    # CONTINUOUS CLASS MARKS REGISTER
+    # --------------------------------------------------------
 
     edited_register = st.data_editor(
         register_df,
         use_container_width=True,
         hide_index=True,
         num_rows="fixed",
-       disabled=(
-    ["Admission No.", "Student Name"]
-    if not register_locked
-    else True
-),
+        disabled=(
+            ["Admission No.", "Student Name"]
+            if not register_locked
+            else True
+        ),
         column_config={
             "Admission No.": st.column_config.TextColumn(
                 "Admission No."
@@ -6792,12 +6799,105 @@ else:
         key=f"marks_register_{selected_class}_{selected_subject}_{term}"
     )
 
-    # Convert the edited register into the dictionary
-    # expected by the existing save function.
     marks_input = {
         str(row["Admission No."]): float(row["Marks"])
         for _, row in edited_register.iterrows()
     }
+
+    # --------------------------------------------------------
+    # SAVE AND SUBMIT BUTTONS
+    # --------------------------------------------------------
+
+    col_a, col_b = st.columns(2)
+
+    with col_a:
+        save_draft = st.button(
+            "💾 Save Draft",
+            use_container_width=True,
+            disabled=register_locked
+        )
+
+    with col_b:
+        submit_marks = st.button(
+            "✅ Submit for Approval",
+            type="primary",
+            use_container_width=True,
+            disabled=register_locked
+        )
+
+    # --------------------------------------------------------
+    # SAVE MARKS USING MASTER STUDENT REGISTRY
+    # --------------------------------------------------------
+
+    def save_marks(status_value):
+
+        saved = 0
+
+        for adm, value in marks_input.items():
+
+            row = class_df[
+                class_df["admission_number"].astype(str).str.strip()
+                == str(adm).strip()
+            ]
+
+            if row.empty:
+                st.warning(f"Student {adm} was not found.")
+                continue
+
+            student_name = str(row.iloc[0]["student_name"])
+
+            payload = {
+                "student_username": str(adm),
+                "student_name": student_name,
+                "class_name": selected_class,
+                "subject_name": selected_subject,
+                "term": term,
+                "mark": float(value),
+                "status": status_value,
+                "submitted_by": st.session_state.get("username"),
+                "submitted_at": (
+                    datetime.now().isoformat()
+                    if status_value == "submitted"
+                    else None
+                ),
+                "updated_at": datetime.now().isoformat(),
+            }
+
+            try:
+                supabase.table("marks").upsert(
+                    payload,
+                    on_conflict="student_username,subject_name,term"
+                ).execute()
+
+                saved += 1
+
+            except Exception as e:
+                st.error(f"Failed to save {adm}: {e}")
+
+        return saved
+
+    # --------------------------------------------------------
+    # HANDLE BUTTON ACTIONS
+    # --------------------------------------------------------
+
+    if save_draft:
+        saved = save_marks("draft")
+
+        if saved > 0:
+            st.success(f"Saved {saved} marks as draft.")
+        else:
+            st.error("No marks were saved. Check the errors above.")
+
+    if submit_marks:
+        saved = save_marks("submitted")
+
+        if saved > 0:
+            st.success(
+                f"Submitted {saved} marks for Exams Officer approval."
+            )
+        else:
+            st.error("No marks were submitted.")
+
 
     # --------------------------------------------------------
     # SAVE AND SUBMIT BUTTONS
