@@ -631,312 +631,281 @@ def _credentials_csv(created_rows):
 # ============================================================
 
 def process_master_teacher_upload(uploaded_file):
-    import pandas as pd
-    import secrets
-    import string
-
     created = []
     errors = []
     warnings = []
 
+    # =========================================================
+    # 1. READ THE MASTER EXCEL WORKSHEET
+    # =========================================================
     try:
-        df = pd.read_excel(uploaded_file, header=None)
+        df = pd.read_excel(uploaded_file)
     except Exception as e:
         return {
             "created": [],
-            "errors": [f"Could not read Excel file: {e}"],
+            "errors": [f"Could not read the Excel file: {e}"],
             "warnings": []
         }
 
-    # ---------------------------------------------------------
-    # 1. GENERAL HELPERS
-    # ---------------------------------------------------------
+    # =========================================================
+    # 2. PARSE TEACHERS, CLASSES, SUBJECTS AND ROOMS
+    # =========================================================
+    teacher_rows = []
+    all_classes = []
+    subjects_dict = {}
+    rooms_dict = {}
 
-    def clean(value):
+    current_section = "TEACHERS"
+
+    def clean_value(value):
         if pd.isna(value):
             return ""
         return str(value).strip()
 
-    def normalize(value):
-        return clean(value).lower().replace("_", " ").strip()
-
-    def get_column(headers, names):
-        for i, header in enumerate(headers):
-            if normalize(header) in names:
-                return i
-        return None
-
-    def get_value(row, index):
-        if index is None or index >= len(row):
-            return ""
-        return clean(row[index])
+    def normalise(value):
+        return clean_value(value).lower().replace(" ", "_")
 
     def split_subjects(value):
+        value = clean_value(value)
         if not value:
             return []
+
         return [
-            x.strip()
-            for x in value.replace(";", ",").split(",")
-            if x.strip()
+            subject.strip()
+            for subject in value.replace(";", ",").split(",")
+            if subject.strip()
         ]
 
-    def generate_initial_password():
-        chars = string.ascii_letters + string.digits
-        return "".join(secrets.choice(chars) for _ in range(10))
+    for _, row in df.iterrows():
 
-    # ---------------------------------------------------------
-    # 2. READ THE FOUR WORKSHEET SECTIONS
-    # ---------------------------------------------------------
+        col_a = clean_value(row.get("Teacher ID", ""))
+        col_b = clean_value(row.get("Teacher Name", ""))
+        col_c = clean_value(row.get("Subject", ""))
+        col_d = clean_value(row.get("Periods/Week", ""))
 
-    teachers = []
-    classes = []
-    subjects = []
-    rooms = []
+        marker = col_a.upper()
 
-    section = None
-    headers = []
-
-    for _, excel_row in df.iterrows():
-
-        row = [clean(v) for v in excel_row.tolist()]
-        row_text = " ".join(row).upper()
-
-        if "TEACHERS:" in row_text:
-            section = "teachers"
-            headers = []
+        if marker == "TEACHERS:":
+            current_section = "TEACHERS"
             continue
 
-        if "CLASSES:" in row_text:
-            section = "classes"
-            headers = []
+        if marker == "CLASSES:":
+            current_section = "CLASSES"
             continue
 
-        if "SUBJECTS:" in row_text:
-            section = "subjects"
-            headers = []
+        if marker == "SUBJECTS:":
+            current_section = "SUBJECTS"
             continue
 
-        if "ROOMS:" in row_text:
-            section = "rooms"
-            headers = []
+        if marker == "ROOMS:":
+            current_section = "ROOMS"
             continue
 
-        if not any(row):
-            continue
+        # -----------------------------------------------------
+        # TEACHERS
+        # -----------------------------------------------------
+        if current_section == "TEACHERS":
 
-        # First non-empty row of each section is the header row.
-        if not headers:
-            headers = row
-            continue
+            if col_b and col_b.lower() != "nan":
 
-        if section == "teachers":
+                teacher_code = col_a.upper()
 
-            code_col = get_column(
-                headers,
-                {"teacher id", "teacher code", "staff id", "staff code"}
-            )
+                if not teacher_code or teacher_code.lower() == "nan":
+                    errors.append(
+                        f"Teacher {col_b} has no permanent Teacher ID."
+                    )
+                    continue
 
-            name_col = get_column(
-                headers,
-                {"teacher name", "full name", "name"}
-            )
+                if teacher_code in {
+                    "TEACHER_ID",
+                    "TEACHER_CODE",
+                    "TEACHER ID"
+                }:
+                    continue
 
-            subject_col = get_column(
-                headers,
-                {"subject", "subjects", "subjects taught", "qualification"}
-            )
+                teacher_rows.append({
+                    "teacher_code": teacher_code,
+                    "full_name": col_b,
+                    "subjects_raw": col_c,
+                    "role_raw": clean_value(
+                        row.get("Role", "subject_teacher")
+                    ),
+                    "assigned_class": clean_value(
+                        row.get("Assigned Class", "")
+                    )
+                })
 
-            role_col = get_column(
-                headers,
-                {"role", "teacher role", "responsibility"}
-            )
+        # -----------------------------------------------------
+        # CLASSES
+        # -----------------------------------------------------
+        elif current_section == "CLASSES":
 
-            class_col = get_column(
-                headers,
-                {"assigned class", "class teacher", "class responsibility"}
-            )
+            if col_a and col_a.lower() != "nan":
 
-            code = get_value(row, code_col)
-            name = get_value(row, name_col)
-            subject_text = get_value(row, subject_col)
-            role_text = get_value(row, role_col)
-            assigned_class = get_value(row, class_col)
+                if col_a.upper() not in {
+                    "CLASS",
+                    "CLASS NAME",
+                    "CLASSES"
+                }:
+                    all_classes.append(col_a)
 
-            if not code and not name:
-                continue
+        # -----------------------------------------------------
+        # SUBJECTS
+        # -----------------------------------------------------
+        elif current_section == "SUBJECTS":
 
-            # Ignore example rows unless the user has replaced them.
-            if normalize(code) in {"teacher id", "teacher code"}:
-                continue
+            if col_a and col_a.lower() != "nan":
 
-            if normalize(name) in {
-                "teacher name",
-                "sample teacher",
-                "enter teacher name"
-            }:
-                continue
+                if col_a.upper() in {
+                    "SUBJECT",
+                    "SUBJECT NAME",
+                    "SUBJECTS"
+                }:
+                    continue
 
-            if not code:
-                errors.append(
-                    f"Teacher '{name}' has no permanent Teacher ID."
+                try:
+                    periods = (
+                        int(float(col_d))
+                        if col_d and col_d.lower() != "nan"
+                        else 4
+                    )
+                except Exception:
+                    periods = 4
+
+                subjects_dict[col_a] = periods
+
+        # -----------------------------------------------------
+        # ROOMS
+        # -----------------------------------------------------
+        elif current_section == "ROOMS":
+
+            if col_a and col_a.lower() != "nan":
+
+                if col_a.upper() in {
+                    "ROOM",
+                    "ROOM NAME",
+                    "ROOMS"
+                }:
+                    continue
+
+                room_name = col_a
+
+                try:
+                    capacity = (
+                        int(float(col_b))
+                        if col_b and col_b.lower() != "nan"
+                        else 1
+                    )
+                except Exception:
+                    capacity = 1
+
+                mapped_subjects = (
+                    col_c if col_c and col_c.lower() != "nan" else ""
                 )
-                continue
 
-            if not name:
-                errors.append(
-                    f"Teacher ID {code} has no name."
-                )
-                continue
-
-            teachers.append({
-                "teacher_code": code.upper(),
-                "full_name": name,
-                "subjects": split_subjects(subject_text),
-                "role": role_text.lower(),
-                "assigned_class": assigned_class
-            })
-
-        elif section == "classes":
-
-            class_col = get_column(
-                headers,
-                {"class", "class name", "classes", "teacher id"}
-            )
-
-            class_name = get_value(row, class_col)
-
-            if class_name and normalize(class_name) not in {
-                "class",
-                "class name",
-                "classes"
-            }:
-                classes.append(class_name)
-
-        elif section == "subjects":
-
-            subject_col = get_column(
-                headers,
-                {"subject", "subject name", "subjects"}
-            )
-
-            periods_col = get_column(
-                headers,
-                {
-                    "periods per week",
-                    "weekly periods",
-                    "periods",
-                    "lessons per week"
+                rooms_dict[room_name] = {
+                    "room_name": room_name,
+                    "capacity": capacity,
+                    "mapped_subjects": mapped_subjects
                 }
-            )
 
-            subject_name = get_value(row, subject_col)
-            periods_text = get_value(row, periods_col)
-
-            if not subject_name:
-                continue
-
-            if normalize(subject_name) in {"subject", "subject name"}:
-                continue
-
-            try:
-                periods = int(float(periods_text))
-            except Exception:
-                periods = 0
-
-            subjects.append({
-                "subject_name": subject_name,
-                "periods": periods
-            })
-
-        elif section == "rooms":
-
-            room_col = get_column(
-                headers,
-                {"room", "room name", "facility"}
-            )
-
-            capacity_col = get_column(
-                headers,
-                {"capacity", "room capacity"}
-            )
-
-            mapped_col = get_column(
-                headers,
-                {"mapped subjects", "subjects", "subject"}
-            )
-
-            room_name = get_value(row, room_col)
-            capacity_text = get_value(row, capacity_col)
-            mapped_subjects = get_value(row, mapped_col)
-
-            if not room_name:
-                continue
-
-            if normalize(room_name) in {"room", "room name"}:
-                continue
-
-            try:
-                capacity = int(float(capacity_text))
-            except Exception:
-                capacity = 1
-
-            rooms.append({
-                "room_name": room_name,
-                "capacity": capacity,
-                "mapped_subjects": mapped_subjects
-            })
-
-    # ---------------------------------------------------------
-    # 3. VALIDATE MASTER SHEET BEFORE WRITING TO DATABASE
-    # ---------------------------------------------------------
-
-    if not teachers:
+    # =========================================================
+    # 3. VALIDATE THE UPLOAD
+    # =========================================================
+    if not all_classes:
         return {
             "created": [],
             "errors": [
-                "No valid teacher records found. Check the TEACHERS section and headers."
+                "No classes found. Ensure CLASSES: is in the Teacher ID column."
             ],
-            "warnings": warnings
+            "warnings": []
         }
 
-    teacher_codes = [t["teacher_code"] for t in teachers]
+    if not teacher_rows:
+        return {
+            "created": [],
+            "errors": [
+                "No valid teacher rows were found in the TEACHERS section."
+            ],
+            "warnings": []
+        }
+
+    teacher_codes = [
+        teacher["teacher_code"]
+        for teacher in teacher_rows
+    ]
 
     if len(teacher_codes) != len(set(teacher_codes)):
         return {
             "created": [],
             "errors": [
-                "Duplicate Teacher IDs found in the Excel file. "
-                "Each teacher must have a unique permanent Teacher ID."
+                "Duplicate Teacher IDs detected. Each teacher must have a unique ID."
             ],
-            "warnings": warnings
+            "warnings": []
         }
 
-    # Prevent accidental processing of an untouched sample template.
-    sample_names = {
-        "john kamau",
-        "mary wanjiru",
-        "sample teacher",
-        "enter teacher name"
-    }
-
-    if all(normalize(t["full_name"]) in sample_names for t in teachers):
-        return {
-            "created": [],
-            "errors": [
-                "The worksheet appears to contain sample teachers. "
-                "Replace the sample data with actual teachers before processing."
-            ],
-            "warnings": warnings
-        }
-
-    # ---------------------------------------------------------
-    # 4. REGISTER CLASSES WITHOUT DELETING EXISTING ASSIGNMENTS
-    # ---------------------------------------------------------
-
-    for class_name in classes:
+    # =========================================================
+    # 4. REGISTER SUBJECTS
+    # =========================================================
+    for subject, periods in subjects_dict.items():
 
         try:
-            existing = (
+            if periods <= 0:
+                warnings.append(
+                    f"{subject} has invalid weekly periods ({periods})."
+                )
+                continue
+
+            _ensure_subject_exists(subject, periods)
+
+        except Exception as e:
+            errors.append(
+                f"Subject registration error for {subject}: {e}"
+            )
+
+    # =========================================================
+    # 5. REGISTER ROOMS WITHOUT DELETING EXISTING ROOMS
+    # =========================================================
+    for room_name, room_data in rooms_dict.items():
+
+        try:
+            existing_room = (
+                supabase.table("tt_rooms")
+                .select("id")
+                .eq("room_name", room_name)
+                .limit(1)
+                .execute()
+            )
+
+            if existing_room.data:
+
+                room_id = existing_room.data[0]["id"]
+
+                supabase.table("tt_rooms").update({
+                    "capacity": room_data["capacity"],
+                    "mapped_subjects": room_data["mapped_subjects"]
+                }).eq("id", room_id).execute()
+
+            else:
+
+                supabase.table("tt_rooms").insert({
+                    "room_name": room_data["room_name"],
+                    "capacity": room_data["capacity"],
+                    "mapped_subjects": room_data["mapped_subjects"]
+                }).execute()
+
+        except Exception as e:
+            errors.append(
+                f"Room registration error for {room_name}: {e}"
+            )
+
+    # =========================================================
+    # 6. REGISTER CLASSES WITHOUT CLEARING ASSIGNMENTS
+    # =========================================================
+    for class_name in all_classes:
+
+        try:
+            existing_class = (
                 supabase.table("tt_class_teacher")
                 .select("id")
                 .eq("class_name", class_name)
@@ -944,86 +913,23 @@ def process_master_teacher_upload(uploaded_file):
                 .execute()
             )
 
-            # Existing class assignment means class already exists.
-            # Do not delete or overwrite its assignments.
-            if not existing.data:
-                warnings.append(
-                    f"Class '{class_name}' has no existing assignment records. "
-                    "It will be registered during allocation if needed."
-                )
+            if not existing_class.data:
+
+                supabase.table("tt_class_teacher").insert({
+                    "class_name": class_name,
+                    "subject_name": "FREE",
+                    "teacher_id": None,
+                    "periods_per_week": 0
+                }).execute()
 
         except Exception as e:
             errors.append(
-                f"Could not check class '{class_name}': {e}"
+                f"Class registration error for {class_name}: {e}"
             )
 
-    # ---------------------------------------------------------
-    # 5. REGISTER SUBJECTS
-    # ---------------------------------------------------------
-
-    for subject in subjects:
-
-        try:
-            if subject["periods"] <= 0:
-                warnings.append(
-                    f"Subject '{subject['subject_name']}' has no valid weekly periods."
-                )
-                continue
-
-            _ensure_subject_exists(
-                subject["subject_name"],
-                subject["periods"]
-            )
-
-        except Exception as e:
-            errors.append(
-                f"Subject registration failed for "
-                f"{subject['subject_name']}: {e}"
-            )
-
-    # ---------------------------------------------------------
-    # 6. REGISTER ROOMS WITHOUT DELETING EXISTING ROOMS
-    # ---------------------------------------------------------
-
-    for room in rooms:
-
-        try:
-            existing_room = (
-                supabase.table("tt_rooms")
-                .select("id")
-                .eq("room_name", room["room_name"])
-                .limit(1)
-                .execute()
-            )
-
-            room_data = {
-                "room_name": room["room_name"],
-                "capacity": room["capacity"],
-                "mapped_subjects": room["mapped_subjects"]
-            }
-
-            if existing_room.data:
-                room_id = existing_room.data[0]["id"]
-
-                supabase.table("tt_rooms").update(
-                    room_data
-                ).eq("id", room_id).execute()
-
-            else:
-                supabase.table("tt_rooms").insert(
-                    room_data
-                ).execute()
-
-        except Exception as e:
-            errors.append(
-                f"Room registration failed for "
-                f"{room['room_name']}: {e}"
-            )
-
-    # ---------------------------------------------------------
+    # =========================================================
     # 7. LOAD EXISTING TEACHER PROFILES
-    # ---------------------------------------------------------
-
+    # =========================================================
     try:
         existing_profiles = (
             supabase.table("tt_teachers")
@@ -1033,25 +939,27 @@ def process_master_teacher_upload(uploaded_file):
 
     except Exception as e:
         return {
-            "created": [],
+            "created": created,
             "errors": errors + [
-                f"Could not load existing teacher profiles: {e}"
+                f"Could not load teacher profiles: {e}"
             ],
             "warnings": warnings
         }
 
-    profile_by_code = {}
+    profiles_by_code = {}
 
     for profile in existing_profiles:
-        code = clean(profile.get("teacher_code")).upper()
+
+        code = clean_value(
+            profile.get("teacher_code", "")
+        ).upper()
 
         if code:
-            profile_by_code[code] = profile
+            profiles_by_code[code] = profile
 
-    # ---------------------------------------------------------
+    # =========================================================
     # 8. LOAD EXISTING USER ACCOUNTS
-    # ---------------------------------------------------------
-
+    # =========================================================
     try:
         existing_users = (
             supabase.table("users")
@@ -1061,298 +969,375 @@ def process_master_teacher_upload(uploaded_file):
 
     except Exception as e:
         return {
-            "created": [],
+            "created": created,
             "errors": errors + [
-                f"Could not load existing user accounts: {e}"
+                f"Could not load user accounts: {e}"
             ],
             "warnings": warnings
         }
 
-    user_by_code = {}
+    users_by_code = {}
 
     for user in existing_users:
 
-        code = clean(user.get("teacher_code")).upper()
-        username = clean(user.get("username")).upper()
+        code = clean_value(
+            user.get("teacher_code", "")
+        ).upper()
+
+        username = clean_value(
+            user.get("username", "")
+        ).upper()
 
         if code:
-            user_by_code[code] = user
+            users_by_code[code] = user
 
-        elif username.startswith("TCH"):
-            user_by_code[username] = user
+        elif username.startswith("TCH") and user.get("role") == "teacher":
+            users_by_code[username] = user
 
-    # ---------------------------------------------------------
-    # 9. SYNCHRONISE TEACHERS BY PERMANENT ID
-    # ---------------------------------------------------------
-
+    # =========================================================
+    # 9. SYNCHRONISE TEACHER PROFILES AND ACCOUNTS
+    # =========================================================
     teachers_by_subject = {}
 
-    for teacher in teachers:
+    for teacher in teacher_rows:
 
-        code = teacher["teacher_code"]
-        name = teacher["full_name"]
-        subjects_taught = teacher["subjects"]
-        role_text = teacher["role"]
+        teacher_code = teacher["teacher_code"]
+        full_name = teacher["full_name"]
+        subjects_raw = teacher["subjects_raw"]
+        role_raw = normalise(teacher["role_raw"])
         assigned_class = teacher["assigned_class"]
 
-        subjects_string = ", ".join(subjects_taught)
+        if role_raw not in {
+            "class_teacher",
+            "subject_teacher"
+        }:
+            role_raw = "subject_teacher"
+
+        if assigned_class.lower() in {
+            "nan",
+            "none",
+            "n/a",
+            ""
+        }:
+            assigned_class = None
 
         # -----------------------------------------------------
-        # 9A. UPDATE EXISTING PROFILE OR CREATE NEW PROFILE
+        # 9A. UPDATE OR CREATE TEACHER PROFILE
         # -----------------------------------------------------
-
         try:
 
-            if code in profile_by_code:
+            if teacher_code in profiles_by_code:
 
-                profile = profile_by_code[code]
-                profile_id = profile["id"]
+                profile = profiles_by_code[teacher_code]
+                teacher_tt_id = profile["id"]
 
                 supabase.table("tt_teachers").update({
-                    "full_name": name,
-                    "subjects_taught": subjects_string
-                }).eq("id", profile_id).execute()
+                    "full_name": full_name,
+                    "subjects_taught": subjects_raw,
+                    "max_periods_per_day": 6
+                }).eq("id", teacher_tt_id).execute()
 
             else:
 
                 new_profile = supabase.table("tt_teachers").insert({
-                    "teacher_code": code,
-                    "full_name": name,
-                    "subjects_taught": subjects_string,
+                    "teacher_code": teacher_code,
+                    "full_name": full_name,
+                    "subjects_taught": subjects_raw,
                     "max_periods_per_day": 6
                 }).execute()
 
                 if not new_profile.data:
                     errors.append(
-                        f"Could not create profile for {code} - {name}."
+                        f"Profile creation failed for {teacher_code}."
                     )
                     continue
 
-                profile_id = new_profile.data[0]["id"]
+                teacher_tt_id = new_profile.data[0]["id"]
 
-                profile_by_code[code] = {
-                    "id": profile_id,
-                    "teacher_code": code,
-                    "full_name": name,
-                    "subjects_taught": subjects_string
+                profiles_by_code[teacher_code] = {
+                    "id": teacher_tt_id,
+                    "teacher_code": teacher_code,
+                    "full_name": full_name,
+                    "subjects_taught": subjects_raw
                 }
 
         except Exception as e:
-
             errors.append(
-                f"Teacher profile sync failed for {code} - {name}: {e}"
+                f"Profile sync error for {teacher_code}: {e}"
             )
             continue
 
         # -----------------------------------------------------
-        # 9B. UPDATE EXISTING USER OR CREATE NEW ACCOUNT
+        # 9B. UPDATE EXISTING ACCOUNT OR CREATE NEW ACCOUNT
         # -----------------------------------------------------
-
         try:
 
-            if code in user_by_code:
+            if teacher_code in users_by_code:
 
-                # Preserve username, password and account ID.
-                existing_user = user_by_code[code]
+                # EXISTING ACCOUNT:
+                # Keep account ID, username and password unchanged.
+                existing_user = users_by_code[teacher_code]
 
-                update_data = {
-                    "teacher_code": code,
-                    "student_name": name,
+                supabase.table("users").update({
+                    "teacher_code": teacher_code,
+                    "student_name": full_name,
                     "role": "teacher"
-                }
-
-                supabase.table("users").update(
-                    update_data
-                ).eq("id", existing_user["id"]).execute()
+                }).eq("id", existing_user["id"]).execute()
 
             else:
 
-                username = code
-                initial_password = generate_initial_password()
-                password_hash = hash_password(initial_password)
+                username = teacher_code
+                password = _generate_password()
+                hashed_pw = hash_password(password)
+
+                # Do not overwrite a different account using this username.
+                username_conflict = any(
+                    clean_value(user.get("username", "")).lower()
+                    == username.lower()
+                    for user in existing_users
+                )
+
+                if username_conflict:
+                    errors.append(
+                        f"Username conflict: {username} is already used "
+                        f"by another account."
+                    )
+                    continue
 
                 new_user = supabase.table("users").insert({
                     "username": username,
-                    "password": password_hash,
+                    "password": hashed_pw,
                     "role": "teacher",
-                    "student_name": name,
-                    "teacher_code": code
+                    "student_name": full_name,
+                    "teacher_code": teacher_code
                 }).execute()
 
                 if not new_user.data:
                     errors.append(
-                        f"Account creation failed for {code} - {name}."
+                        f"Account creation failed for {teacher_code}."
                     )
                     continue
 
-                # Credentials are only returned for newly created accounts.
                 created.append({
-                    "name": name,
+                    "name": full_name,
                     "username": username,
-                    "password": initial_password,
+                    "password": password,
                     "role": "teacher"
                 })
 
-                user_by_code[code] = new_user.data[0]
+                users_by_code[teacher_code] = new_user.data[0]
+                existing_users.append(new_user.data[0])
 
         except Exception as e:
-
             errors.append(
-                f"Account synchronisation failed for {code} - {name}: {e}"
+                f"Account sync error for {teacher_code}: {e}"
             )
             continue
 
         # -----------------------------------------------------
-        # 9C. PREPARE SUBJECT QUALIFICATION LIST
+        # 9C. BUILD SUBJECT-QUALIFIED TEACHER LIST
         # -----------------------------------------------------
+        for subject in split_subjects(subjects_raw):
 
-        for subject_name in subjects_taught:
+            subject_key = subject.strip()
 
-            if subject_name not in teachers_by_subject:
-                teachers_by_subject[subject_name] = []
+            if subject_key not in teachers_by_subject:
+                teachers_by_subject[subject_key] = []
 
-            teachers_by_subject[subject_name].append({
-                "teacher_id": profile_id,
-                "teacher_code": code,
-                "name": name,
-                "role": role_text,
+            teachers_by_subject[subject_key].append({
+                "id": teacher_tt_id,
+                "teacher_code": teacher_code,
+                "name": full_name,
+                "role": role_raw,
                 "assigned_class": assigned_class
             })
 
-    # ---------------------------------------------------------
-    # 10. SMART DISTRIBUTION
-    #     PRESERVE EXISTING CLASS/SUBJECT ASSIGNMENTS
-    # ---------------------------------------------------------
+        # -----------------------------------------------------
+        # 9D. REPORT CLASS-TEACHER DATA THAT NEEDS A SCHEMA FIELD
+        # -----------------------------------------------------
+        if role_raw == "class_teacher" and assigned_class:
 
-    if classes and subjects and teachers_by_subject:
+            warnings.append(
+                f"{full_name} ({teacher_code}) is marked as class teacher "
+                f"for {assigned_class}. Your current database does not have "
+                f"a dedicated class-teacher responsibility column. "
+                f"This designation is not yet permanently stored."
+            )
+
+    # =========================================================
+    # 10. SMART DISTRIBUTOR
+    #     KEEP EXISTING ASSIGNMENTS; ADD ONLY MISSING PAIRS
+    # =========================================================
+    try:
+
+        existing_assignments = (
+            supabase.table("tt_class_teacher")
+            .select("*")
+            .execute()
+        ).data or []
+
+        existing_pairs = set()
+        teacher_assignment_load = {}
+
+        for assignment in existing_assignments:
+
+            class_name = clean_value(
+                assignment.get("class_name", "")
+            ).lower()
+
+            subject_name = clean_value(
+                assignment.get("subject_name", "")
+            ).lower()
+
+            teacher_id = assignment.get("teacher_id")
+
+            if subject_name != "free":
+                existing_pairs.add(
+                    (class_name, subject_name)
+                )
+
+            if teacher_id is not None and subject_name != "free":
+
+                teacher_assignment_load[teacher_id] = (
+                    teacher_assignment_load.get(teacher_id, 0) + 1
+                )
+
+        # Original distributor behaviour retained:
+        # maximum of 6 assignment rows per teacher.
+        MAX_ASSIGNMENTS_PER_TEACHER = 6
+
+        for class_name in all_classes:
+
+            for subject_name, candidates in teachers_by_subject.items():
+
+                pair = (
+                    class_name.lower(),
+                    subject_name.lower()
+                )
+
+                # Preserve existing assignment.
+                if pair in existing_pairs:
+                    continue
+
+                if not candidates:
+                    warnings.append(
+                        f"No qualified teacher found for {subject_name} "
+                        f"in {class_name}."
+                    )
+                    continue
+
+                eligible_candidates = []
+
+                for candidate in candidates:
+
+                    current_load = teacher_assignment_load.get(
+                        candidate["id"], 0
+                    )
+
+                    if current_load < MAX_ASSIGNMENTS_PER_TEACHER:
+                        eligible_candidates.append(candidate)
+
+                if not eligible_candidates:
+
+                    warnings.append(
+                        f"No available teacher under the 6-assignment "
+                        f"limit for {subject_name} in {class_name}."
+                    )
+                    continue
+
+                # Select lowest-load teacher.
+                eligible_candidates.sort(
+                    key=lambda candidate: (
+                        teacher_assignment_load.get(
+                            candidate["id"], 0
+                        ),
+                        candidate["teacher_code"]
+                    )
+                )
+
+                selected_teacher = eligible_candidates[0]
+
+                periods = subjects_dict.get(subject_name, 0)
+
+                if periods <= 0:
+
+                    # Case-insensitive lookup for subject periods.
+                    for configured_subject, configured_periods in (
+                        subjects_dict.items()
+                    ):
+                        if configured_subject.lower() == subject_name.lower():
+                            periods = configured_periods
+                            break
+
+                if periods <= 0:
+                    warnings.append(
+                        f"Weekly periods not configured for {subject_name}."
+                    )
+                    continue
+
+                supabase.table("tt_class_teacher").insert({
+                    "class_name": class_name,
+                    "subject_name": subject_name,
+                    "teacher_id": selected_teacher["id"],
+                    "periods_per_week": periods
+                }).execute()
+
+                existing_pairs.add(pair)
+
+                teacher_assignment_load[selected_teacher["id"]] = (
+                    teacher_assignment_load.get(
+                        selected_teacher["id"], 0
+                    ) + 1
+                )
+
+    except Exception as e:
+        errors.append(
+            f"Smart distributor error: {e}"
+        )
+
+    # =========================================================
+    # 11. REMOVE ONLY OLD FREE PLACEHOLDERS
+    #     DO NOT DELETE REAL SUBJECT ASSIGNMENTS
+    # =========================================================
+    for class_name in all_classes:
 
         try:
 
-            existing_assignments = (
-                supabase.table("tt_class_teacher")
-                .select("*")
-                .execute()
-            ).data or []
-
-            assigned_pairs = set()
-
-            teacher_load = {}
-
-            for assignment in existing_assignments:
-
-                class_name = clean(assignment.get("class_name"))
-                subject_name = clean(assignment.get("subject_name"))
-                teacher_id = assignment.get("teacher_id")
-
-                assigned_pairs.add(
-                    (class_name.lower(), subject_name.lower())
-                )
-
-                if teacher_id is not None:
-                    teacher_load[teacher_id] = (
-                        teacher_load.get(teacher_id, 0) +
-                        int(assignment.get("periods_per_week") or 0)
-                    )
-
-            subject_periods = {}
-
-            for subject in subjects:
-                subject_periods[
-                    normalize(subject["subject_name"])
-                ] = subject["periods"]
-
-            for class_name in classes:
-
-                for subject_name, candidates in teachers_by_subject.items():
-
-                    pair = (
-                        class_name.lower(),
-                        subject_name.lower()
-                    )
-
-                    # Existing assignment must remain untouched.
-                    if pair in assigned_pairs:
-                        continue
-
-                    if not candidates:
-                        warnings.append(
-                            f"No qualified teacher found for "
-                            f"{subject_name} in {class_name}."
-                        )
-                        continue
-
-                    periods = subject_periods.get(
-                        normalize(subject_name), 0
-                    )
-
-                    if periods <= 0:
-                        warnings.append(
-                            f"No weekly period count found for {subject_name}."
-                        )
-                        continue
-
-                    # Choose the teacher with the lowest recorded weekly load.
-                    # Tie-breaking is deterministic.
-                    candidates_sorted = sorted(
-                        candidates,
-                        key=lambda t: (
-                            teacher_load.get(t["teacher_id"], 0),
-                            t["teacher_code"]
-                        )
-                    )
-
-                    selected_teacher = candidates_sorted[0]
-
-                    supabase.table("tt_class_teacher").insert({
-                        "class_name": class_name,
-                        "subject_name": subject_name,
-                        "teacher_id": selected_teacher["teacher_id"],
-                        "periods_per_week": periods
-                    }).execute()
-
-                    teacher_load[selected_teacher["teacher_id"]] = (
-                        teacher_load.get(
-                            selected_teacher["teacher_id"], 0
-                        ) + periods
-                    )
-
-                    assigned_pairs.add(pair)
+            supabase.table("tt_class_teacher").delete().eq(
+                "class_name", class_name
+            ).eq(
+                "subject_name", "FREE"
+            ).execute()
 
         except Exception as e:
-
-            errors.append(
-                f"Smart distribution failed: {e}"
+            warnings.append(
+                f"Could not remove FREE placeholder for "
+                f"{class_name}: {e}"
             )
 
-    # ---------------------------------------------------------
-    # 11. REPORT TEACHERS NOT INCLUDED IN THIS UPLOAD
-    #     DO NOT DELETE THEM
-    # ---------------------------------------------------------
+    # =========================================================
+    # 12. REPORT TEACHERS OMITTED FROM THIS UPLOAD
+    #     DO NOT DELETE THEIR PROFILES OR ACCOUNTS
+    # =========================================================
+    uploaded_codes = set(teacher_codes)
 
-    uploaded_codes = {
-        t["teacher_code"]
-        for t in teachers
-    }
-
-    for existing_code in profile_by_code:
+    for existing_code in profiles_by_code:
 
         if existing_code not in uploaded_codes:
 
             warnings.append(
-                f"Existing teacher {existing_code} is absent from this upload. "
-                "Their profile and account were preserved."
+                f"Teacher {existing_code} is absent from this upload. "
+                f"Their profile and account were preserved."
             )
 
-    # ---------------------------------------------------------
-    # 12. RETURN EXPECTED STREAMLIT RESULT STRUCTURE
-    # ---------------------------------------------------------
-
+    # =========================================================
+    # 13. RETURN RESULTS FOR YOUR EXISTING STREAMLIT UI
+    # =========================================================
     return {
         "created": created,
         "errors": errors,
         "warnings": warnings
     }
-
 def process_master_student_upload(df):
     created = []
     errors = []
