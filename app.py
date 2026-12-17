@@ -6232,6 +6232,7 @@ st.caption("Select a class and subject, enter marks, then submit for approval.")
 st.subheader("📝 Enter Marks")
 st.caption("Select a class and subject, enter marks, then submit for approval.")
 
+
 # Get this teacher's assignments from timetable
 try:
     tt_t = (
@@ -6239,25 +6240,25 @@ try:
         .select("id, subjects_taught")
         .eq("full_name", st.session_state.get("student_name", ""))
         .execute()
-        .data
+        .data or []
     )
 
     teacher_tt_id = tt_t[0]["id"] if tt_t else None
 
-    
-if teacher_tt_id:
-    assignments = (
-        supabase.table("tt_class_teacher")
-        .select("class_name, subject_name")
-        .eq("teacher_id", teacher_tt_id)
-        .execute()
-        .data or []
-    )
-else:
-    assignments = []
+    if teacher_tt_id:
+        assignments = (
+            supabase.table("tt_class_teacher")
+            .select("class_name, subject_name")
+            .eq("teacher_id", teacher_tt_id)
+            .execute()
+            .data or []
+        )
+    else:
+        assignments = []
 
-except Exception:
+except Exception as e:
     assignments = []
+    st.warning(f"Could not retrieve teacher assignments: {e}")
 
 my_classes = sorted(
     set(a["class_name"] for a in assignments if a.get("class_name"))
@@ -6268,6 +6269,7 @@ classes = (
     if my_classes
     else sorted(df[data["stream_col"]].astype(str).unique().tolist())
 )
+
 
 # Get students in this class from the students table
 try:
