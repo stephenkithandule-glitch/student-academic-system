@@ -11377,6 +11377,45 @@ For **every term**, the app expects 3 types of columns:
                             mime="text/csv",
                             key="credential_download_csv"
                         )
+                        
+                    st.divider()
+                    st.markdown("### 📋 Password Reset Audit History")
+
+                    try:
+                        audit_result = (
+                            credential_client.table("credential_reset_audit")
+                            .select("*")
+                            .order("reset_at", desc=True)
+                            .limit(100)
+                            .execute()
+                        )
+
+                        audit_records = audit_result.data or []
+
+                        if audit_records:
+                            audit_df = pd.DataFrame(audit_records)
+
+                            st.dataframe(
+                                audit_df[
+                                    [
+                                        "reset_at",
+                                        "admin_username",
+                                        "reset_scope",
+                                        "affected_count",
+                                        "affected_usernames"
+                                    ]
+                                ],
+                                use_container_width=True,
+                                hide_index=True
+                            )
+                        else:
+                            st.info("No password reset history yet.")
+
+                    except Exception as audit_error:
+                        st.warning(
+                            f"Could not load reset history: {audit_error}"
+                        )
+
 
             except Exception as e:
                 st.error(f"Credential Management error: {e}")
