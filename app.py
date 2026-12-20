@@ -1737,11 +1737,13 @@ def process_master_student_upload(df):
 
                     parent_id = inserted_parent[0]["id"]
 
+                                # ---------------------------------------------
+                # 9. LINK PARENT TO STUDENT USING SECURE CLIENT
                 # ---------------------------------------------
-                # 9. LINK PARENT TO STUDENT USING UUIDs
-                # ---------------------------------------------
+                marks_client = get_school_privileged_client()
+
                 existing_link = (
-                    supabase.table("student_parent_links")
+                    marks_client.table("student_parent_links")
                     .select("id")
                     .eq("student_id", student_id)
                     .eq("parent_id", parent_id)
@@ -1751,13 +1753,12 @@ def process_master_student_upload(df):
                 )
 
                 if not existing_link:
-                    supabase.table("student_parent_links").insert({
+                    marks_client.table("student_parent_links").insert({
                         "student_id": student_id,
                         "parent_id": parent_id,
                         "relationship": "Parent/Guardian",
                         "is_primary": True
                     }).execute()
-
         except Exception as e:
             errors.append(
                 f"Row {idx + 2}: {str(e)}"
