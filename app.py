@@ -7060,13 +7060,128 @@ elif page == "Academic Results":
             use_container_width=True
         )
 
-        # --------------------------------------------------------
-    # SAVE MARKS USING MASTER STUDENT REGISTRY
+        
+    # --------------------------------------------------------
+    # SAVE MARKS - AUTHORIZED TEACHER + MASTER REGISTRY
     # --------------------------------------------------------
     def save_marks(status_value):
 
         saved = 0
 
+        # 1. Only the teacher marks-entry workflow may use this function
+        if st.session_state.get("user_role") != "teacher":
+            st.error("Only authorized teachers may save marks here.")
+            return 0
+
+        if status_value not in ["draft", "submitted"]:
+            st.error("Invalid marks register status.")
+            return 0
+
+        username = str(
+            st.session_state.get("username", "")
+        ).strip()
+
+        if not username:
+            st.error("Logged-in username is missing.")
+            return 0
+
+        # 2. Verify the logged-in teacher account
+        try:
+            user_result = (
+                supabase.table("users")
+                .select("username, role, teacher_code, teacher_type, assigned_class")
+                .eq("username", username)
+                .execute()
+            )
+
+            user_rows = user_result.data or []
+
+            if not user_rows:
+                st.error("Teacher account could not be verified.")
+                return 0
+
+            teacher_user = user_rows[0]
+
+            if teacher_user.get("role") != "teacher":
+                st.error("This account is not authorized for teacher marks entry.")
+                return 0
+
+            teacher_code = str(
+                teacher_user.get("teacher_code") or ""
+            ).strip()
+
+            if not teacher_code:
+                st.error("Your teacher account has no teacher code.")
+                return 0
+
+        except Exception as e:
+            st.error(f"Could not verify teacher account: {e}")
+            return 0
+
+        # 3. Resolve teacher profile
+        try:
+            teacher_result = (
+                supabase.table("tt_teachers")
+                .select("id, teacher_code")
+                .eq("teacher_code", teacher_code)
+                .execute()
+            )
+
+            teacher_rows = teacher_result.data or []
+
+            if len(teacher_rows) != 1:
+                st.error("Teacher profile is missing or duplicated.")
+                return 0
+
+            teacher_id = teacher_rows[0]["id"]
+
+        except Exception as e:
+            st.error(f"Could not verify teacher profile: {e}")
+            return 0
+
+        # 4. Verify exact class + subject teaching allocation
+        try:
+            allocation_result = (
+                supabase.table("tt_class_teacher")
+                .select("class_name, subject_name")
+                .eq("teacher_id", teacher_id)
+                .execute()
+            )
+
+            allocations = allocation_result.data or []
+
+            normalized_class = str(selected_class).strip().casefold()
+            normalized_subject = str(selected_subject).strip().casefold()
+
+            authorized = any(
+                str(a.get("class_name", "")).strip().casefold()
+                == normalized_class
+                and
+                str(a.get("subject_name", "")).strip().casefold()
+                == normalized_subject
+                for a in allocations
+            )
+
+            if not authorized:
+                st.error(
+                    "You are not allocated to teach this subject "
+                    "in the selected class."
+                )
+                return 0
+
+        except Exception as e:
+            st.error(f"Could not verify teaching allocation: {e}")
+            return 0
+
+        # 5. Retrieve the correct school's privileged client
+        try:
+            marks_client = get_school_privileged_client()
+
+        except Exception as e:
+            st.error(f"Could not initialize secure marks client: {e}")
+            return 0
+
+        # 6. Save only verified students in the selected class register
         for adm, value in marks_input.items():
 
             row = class_df[
@@ -7082,67 +7197,28 @@ elif page == "Academic Results":
 
             student_name = str(row.iloc[0]["student_name"])
 
-            payload = {
-                "student_username": str(adm),
-                "student_name": student_name,
-                "class_name": selected_class,
-                "subject_name": selected_subject,
-                "term": term,
-                "mark": float(value),
-                "status": status_value,
-                "submitted_by": st.session_state.get("username"),
-                "submitted_at": (
-                    datetime.now().isoformat()
-                    if status_value == "submitted"
-                    else None
-                ),
-                "updated_at": datetime.now().isoformat(),
-            }
-
             try:
-                supabase.table("marks").upsert(
-                    payload,
-                    on_conflict="student_username,subject_name,term"
-                ).execute()
+                mark_value = float(value)
 
-                saved += 1
+                if not 0 <= mark_value <= 100:
+                    st.warning(
+                        f"Mark for {adm} must be between 0 and 100."
+                    )
+                    continue
 
-            except Exception as e:
-                st.error(f"Failed to save {adm}: {e}")
-
-        return saved
-
-        # --------------------------------------------------------
-    # SAVE MARKS USING MASTER STUDENT REGISTRY
-    # --------------------------------------------------------
-    def save_marks(status_value):
-
-        saved = 0
-
-        for adm, value in marks_input.items():
-
-            row = class_df[
-                class_df["admission_number"].astype(str).str.strip()
-                == str(adm).strip()
-            ]
-
-            if row.empty:
-                st.warning(
-                    f"Student {adm} was not found in the class register."
-                )
+            except (TypeError, ValueError):
+                st.warning(f"Invalid mark entered for student {adm}.")
                 continue
 
-            student_name = str(row.iloc[0]["student_name"])
-
             payload = {
-                "student_username": str(adm),
+                "student_username": str(adm).strip(),
                 "student_name": student_name,
                 "class_name": selected_class,
                 "subject_name": selected_subject,
                 "term": term,
-                "mark": float(value),
+                "mark": mark_value,
                 "status": status_value,
-                "submitted_by": st.session_state.get("username"),
+                "submitted_by": username,
                 "submitted_at": (
                     datetime.now().isoformat()
                     if status_value == "submitted"
@@ -7152,10 +7228,50 @@ elif page == "Academic Results":
             }
 
             try:
-                supabase.table("marks").upsert(
-                    payload,
-                    on_conflict="student_username,subject_name,term"
-                ).execute()
+                # 7. Check existing register row before modifying it
+                existing_result = (
+                    marks_client.table("marks")
+                    .select("id, status")
+                    .eq("student_username", str(adm).strip())
+                    .eq("class_name", selected_class)
+                    .eq("subject_name", selected_subject)
+                    .eq("term", term)
+                    .execute()
+                )
+
+                existing_rows = existing_result.data or []
+
+                if len(existing_rows) > 1:
+                    st.error(
+                        f"Duplicate marks records found for {adm}. "
+                        "Resolve duplicates before saving."
+                    )
+                    continue
+
+                if existing_rows:
+                    existing = existing_rows[0]
+                    existing_status = str(
+                        existing.get("status", "draft")
+                    ).lower()
+
+                    if existing_status in ["submitted", "approved"]:
+                        st.warning(
+                            f"{adm}: marks are already "
+                            f"{existing_status} and cannot be overwritten."
+                        )
+                        continue
+
+                    (
+                        marks_client.table("marks")
+                        .update(payload)
+                        .eq("id", existing["id"])
+                        .execute()
+                    )
+
+                else:
+                    marks_client.table("marks").insert(
+                        payload
+                    ).execute()
 
                 saved += 1
 
@@ -7163,6 +7279,7 @@ elif page == "Academic Results":
                 st.error(f"Failed to save {adm}: {e}")
 
         return saved
+
 
 
 # ============================================================
