@@ -1021,13 +1021,11 @@ def process_master_teacher_upload(uploaded_file):
         ).data or []
 
     except Exception as e:
-        return {
-            "created": created,
-            "errors": errors + [
-                f"Could not load teacher profiles: {e}"
-            ],
-            "warnings": warnings
-        }
+     return {
+        "created": created,
+        "skipped": skipped,
+        "errors": errors
+    }
 
     profiles_by_code = {}
 
@@ -1425,7 +1423,8 @@ def process_master_teacher_upload(uploaded_file):
 def process_master_student_upload(df):
     created = []
     errors = []
-
+    skipped = []
+    processed_admissions = set()
     # ---------------------------------------------------------
     # 1. NORMALIZE EXCEL HEADINGS
     # This accepts headings with extra spaces or punctuation.
@@ -1505,8 +1504,9 @@ def process_master_student_upload(df):
         )
 
         user_map = {
-            str(user["username"]): user.get("role")
+            str(user["username"]).strip().casefold(): user.get("role")
             for user in existing_users
+            if user.get("username")
         }
 
     except Exception as e:
@@ -1517,6 +1517,103 @@ def process_master_student_upload(df):
                 "No accounts were changed. Error: " + str(e)
             ]
         }
+            # ---------------------------------------------------------
+    # SAFE ACCOUNT CREATION
+    # Preserve existing accounts and handle duplicate inserts.
+    # ---------------------------------------------------------
+    def ensure_account(username, role, display_name):
+
+        username = str(username).strip()
+        username_key = username.casefold()
+
+        # Check accounts already loaded into memory.
+        existing_role = user_map.get(username_key)
+
+        if existing_role is not None:
+            if existing_role != role:
+                raise Exception(
+                    f"Username {username} already belongs to "
+                    f"another role ({existing_role})."
+                )
+
+            skipped.append(
+                f"{role.title()} account {username} already existed."
+            )
+            return False
+
+        # Check the database again before attempting insertion.
+        existing = (
+            supabase.table("users")
+            .select("username,role")
+            .eq("username", username)
+            .limit(1)
+            .execute()
+            .data or []
+        )
+
+        if existing:
+            existing_role = existing[0].get("role")
+            user_map[username_key] = existing_role
+
+            if existing_role != role:
+                raise Exception(
+                    f"Username {username} already belongs to "
+                    f"another role ({existing_role})."
+                )
+
+            skipped.append(
+                f"{role.title()} account {username} already existed."
+            )
+            return False
+
+        # Only create a genuinely new account.
+        password = _generate_password()
+
+        try:
+            supabase.table("users").insert({
+                "username": username,
+                "password": hash_password(password),
+                "role": role,
+                "student_name": display_name
+            }).execute()
+
+        except Exception as insert_error:
+
+            # A duplicate may have been created between the
+            # database check and the insert. Verify before failing.
+            try:
+                existing = (
+                    supabase.table("users")
+                    .select("username,role")
+                    .eq("username", username)
+                    .limit(1)
+                    .execute()
+                    .data or []
+                )
+            except Exception:
+                raise insert_error
+
+            if existing and existing[0].get("role") == role:
+                user_map[username_key] = role
+
+                skipped.append(
+                    f"{role.title()} account {username} "
+                    "already existed and was preserved."
+                )
+                return False
+
+            raise insert_error
+
+        user_map[username_key] = role
+
+        created.append({
+            "Name": display_name,
+            "Username": username,
+            "Password": password,
+            "Role": role.title()
+        })
+
+        return True
 
     # ---------------------------------------------------------
     # 4. PROCESS EACH STUDENT
@@ -1569,49 +1666,29 @@ def process_master_student_upload(df):
                 )
                 continue
 
-            # -------------------------------------------------
+                       # -------------------------------------------------
             # 5. CREATE STUDENT ACCOUNT ONLY IF NEW
             # -------------------------------------------------
+
             student_username = admission_no
-            student_role = user_map.get(student_username)
 
-            if student_username in user_map:
+            # Avoid processing duplicate student rows in one file.
+            student_key = student_username.casefold()
 
-                if student_role != "student":
-                    errors.append(
-                        f"Row {idx + 2}: Username "
-                        f"{student_username} already belongs to "
-                        f"another account role ({student_role}). "
-                        "Student account was not modified."
-                    )
-                    continue
+            if student_key in processed_admissions:
+                skipped.append(
+                    f"Row {idx + 2}: Duplicate student "
+                    f"{student_username} in uploaded Excel."
+                )
+                continue
 
-                # Update name only. Preserve existing password.
-                supabase.table("users").update({
-                    "student_name": student_name
-                }).eq(
-                    "username", student_username
-                ).execute()
+            processed_admissions.add(student_key)
 
-            else:
-                student_password = _generate_password()
-
-                supabase.table("users").insert({
-                    "username": student_username,
-                    "password": hash_password(student_password),
-                    "role": "student",
-                    "student_name": student_name
-                }).execute()
-
-                user_map[student_username] = "student"
-
-                created.append({
-                    "Name": student_name,
-                    "Username": student_username,
-                    "Password": student_password,
-                    "Role": "Student"
-                })
-
+            ensure_account(
+                username=student_username,
+                role="student",
+                display_name=student_name
+            )
             # -------------------------------------------------
             # 6. CREATE OR UPDATE CENTRAL STUDENT REGISTRY
             # -------------------------------------------------
@@ -1675,7 +1752,11 @@ def process_master_student_upload(df):
                     )
                     continue
 
-                parent_role = user_map.get(parent_username)
+                                ensure_account(
+                    username=parent_username,
+                    role="parent",
+                    display_name=parent_name
+                )
 
                 if parent_username in user_map:
 
@@ -1737,9 +1818,6 @@ def process_master_student_upload(df):
                         child_list.append(student_name)
 
                     supabase.table("parents").update({
-                        "parent_name": parent_name,
-                        "parent_phone": parent_phone or None,
-                        "parent_email": parent_email or None,
                         "child_names": ", ".join(child_list)
                     }).eq(
                         "id", parent_id
