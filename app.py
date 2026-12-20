@@ -11194,19 +11194,20 @@ For **every term**, the app expects 3 types of columns:
                 
                 st.markdown("**Upload Filled Student File:**")
                 uploaded_students = st.file_uploader("Choose Student Excel", type=["xlsx"], key="student_upload")
-                if uploaded_students:
+                                if uploaded_students:
                     st.success("File loaded. Click below to process.")
+
                     if st.button("Process Student Upload", type="primary"):
                         with st.spinner("Creating Student and Parent accounts..."):
+
                             df_s = pd.read_excel(uploaded_students)
                             result = process_master_student_upload(df_s)
-                            
-                                                        if result["created"]:
+
+                            if result["created"]:
                                 st.success(
                                     f"Successfully created {len(result['created'])} new accounts!"
                                 )
 
-                                # Export credentials for newly created accounts only.
                                 credentials_df = pd.DataFrame(result["created"])
 
                                 csv_data = credentials_df.to_csv(
@@ -11220,6 +11221,7 @@ For **every term**, the app expects 3 types of columns:
                                     mime="text/csv",
                                     key="download_student_credentials"
                                 )
+
                             else:
                                 st.info(
                                     "No new accounts were created. "
