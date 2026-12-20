@@ -11176,6 +11176,193 @@ For **every term**, the app expects 3 types of columns:
             st.write(f"**School:** {st.session_state.school_name}")
             st.write(f"**Academic Year:** {st.session_state.get('academic_year', '')}")
             st.write(f"**Current Term:** {st.session_state.get('current_term', '')}")
+            
+    # ============================================================
+    # TAB 15: Credential Management
+    # ============================================================
+    with tab_credentials:
+
+        if st.session_state.user_role not in ["admin", "principal"]:
+            st.error("🔒 Credential Management is restricted to school administrators.")
+        else:
+            st.subheader("🔑 Credential Management")
+            st.caption(
+                "Reset account passwords without changing usernames, "
+                "student records, or parent-child links."
+            )
+
+            try:
+                credential_client = get_school_privileged_client()
+
+                users_result = (
+                    credential_client.table("users")
+                    .select("username,role,student_name,must_change_password")
+                    .order("username")
+                    .execute()
+                )
+
+                credential_users = users_result.data or []
+
+                if not credential_users:
+                    st.info("No user accounts found.")
+                else:
+                    credential_df = pd.DataFrame(credential_users)
+
+                    st.markdown("### Select Accounts")
+
+                    role_filter = st.selectbox(
+                        "Filter by account role",
+                        ["All Roles"] + sorted(
+                            credential_df["role"].dropna().unique().tolist()
+                        ),
+                        key="credential_role_filter"
+                    )
+
+                    if role_filter != "All Roles":
+                        credential_df = credential_df[
+                            credential_df["role"] == role_filter
+                        ]
+
+                    search_username = st.text_input(
+                        "Search username or name",
+                        key="credential_search"
+                    )
+
+                    if search_username.strip():
+                        search_text = search_username.strip().lower()
+
+                        credential_df = credential_df[
+                            credential_df["username"].astype(str).str.lower().str.contains(
+                                search_text, na=False
+                            )
+                            |
+                            credential_df["student_name"].fillna("").astype(str).str.lower().str.contains(
+                                search_text, na=False
+                            )
+                        ]
+
+                    st.dataframe(
+                        credential_df[["username", "role", "student_name", "must_change_password"]],
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    account_options = credential_df["username"].tolist()
+
+                    selected_accounts = st.multiselect(
+                        "Choose account(s) to reset",
+                        account_options,
+                        key="credential_selected_accounts"
+                    )
+
+                    reset_all = st.checkbox(
+                        "Reset ALL accounts in this school",
+                        key="credential_reset_all"
+                    )
+
+                    st.warning(
+                        "Resetting a password will invalidate the current password "
+                        "and require the account holder to change the temporary "
+                        "password at their next login."
+                    )
+
+                    confirm_reset = st.checkbox(
+                        "I understand that selected accounts will lose their current passwords.",
+                        key="credential_confirm_reset"
+                    )
+
+                    if st.button(
+                        "🔄 Reset Passwords",
+                        type="primary",
+                        key="credential_reset_button"
+                    ):
+
+                        if not confirm_reset:
+                            st.error("Please confirm the password reset first.")
+
+                        elif reset_all and not st.session_state.get(
+                            "credential_confirm_reset", False
+                        ):
+                            st.error("Please confirm the reset.")
+
+                        elif reset_all and not st.session_state.get(
+                            "credential_confirm_reset", False
+                        ):
+                            st.error("Please confirm the reset.")
+
+                        elif reset_all:
+                            st.error(
+                                "Whole-school reset requires an additional "
+                                "confirmation step. It is not enabled yet."
+                            )
+
+                        elif not selected_accounts:
+                            st.error("Please select at least one account.")
+
+                        else:
+                            import secrets
+                            import string
+
+                            temporary_credentials = []
+
+                            for account_username in selected_accounts:
+
+                                temporary_password = (
+                                    "".join(
+                                        secrets.choice(string.ascii_letters)
+                                        for _ in range(6)
+                                    )
+                                    +
+                                    "".join(
+                                        secrets.choice(string.digits)
+                                        for _ in range(2)
+                                    )
+                                )
+
+                                credential_client.table("users").update({
+                                    "password": hash_password(temporary_password),
+                                    "must_change_password": True
+                                }).eq(
+                                    "username", account_username
+                                ).execute()
+
+                                temporary_credentials.append({
+                                    "username": account_username,
+                                    "temporary_password": temporary_password
+                                })
+
+                            st.session_state.temporary_credentials = temporary_credentials
+
+                            st.success(
+                                f"Successfully reset {len(temporary_credentials)} account(s)."
+                            )
+
+                            st.rerun()
+
+                    if st.session_state.get("temporary_credentials"):
+                        st.markdown("### 📥 Temporary Credentials")
+
+                        temp_df = pd.DataFrame(
+                            st.session_state.temporary_credentials
+                        )
+
+                        st.dataframe(
+                            temp_df,
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+                        st.download_button(
+                            "⬇️ Download Temporary Credentials CSV",
+                            data=temp_df.to_csv(index=False).encode("utf-8"),
+                            file_name="SAM_Temporary_Credentials.csv",
+                            mime="text/csv",
+                            key="credential_download_csv"
+                        )
+
+            except Exception as e:
+                st.error(f"Credential Management error: {e}")
+
                 # ============================================================
         # TAB 14: Bulk Import
     # ============================================================
