@@ -11044,7 +11044,7 @@ For **every term**, the app expects 3 types of columns:
                             
                             if result["created"]:
                                 st.success(f"✅ Successfully created {len(result['created'])} accounts!")
-                                excel_data = generate_credentials_excel(result["created"])
+                                excel_data = pd.DataFrame(     result["created"] ).to_csv(     index=False ).encode("utf-8-sig")
                                 st.download_button(
                                     label="📥 Download Passwords (Excel)",
                                     data=excel_data,
