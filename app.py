@@ -7252,7 +7252,7 @@ elif page == "Academic Results":
         else:
             st.error("No marks were submitted.")
 
-        return saved
+        
 
 
 
