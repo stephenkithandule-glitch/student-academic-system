@@ -7188,6 +7188,8 @@ elif page == "Academic Results":
 
             except Exception as e:
                 st.error(f"Failed to save {adm}: {e}")
+        return saved
+                
 
         
 
