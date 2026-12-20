@@ -5234,7 +5234,6 @@ if st.session_state.get("user_role") in ["admin", "principal"]:
 # ============================================================
 # SIDEBAR
 # ============================================================
-;
 
 st.sidebar.title("Academic System")
 st.session_state.school_name = st.sidebar.text_input(
