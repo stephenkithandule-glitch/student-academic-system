@@ -5194,15 +5194,15 @@ if st.session_state.get("user_role") in ["admin", "principal"]:
                     )
 
                     _ctl_url = st.secrets["CONTROL_URL"].rstrip("/")
-                    _ctl_key = st.secrets["CONTROL_KEY"]
+                    _ctl_admin_key = st.secrets["CONTROL_SERVICE_ROLE_KEY"]
 
                     import requests as _rq
 
                     _save_response = _rq.patch(
                         f"{_ctl_url}/rest/v1/schools?school_id=eq.{school_id}",
                         headers={
-                            "apikey": _ctl_key,
-                            "Authorization": f"Bearer {_ctl_key}",
+                            "apikey": _ctl_admin_key,
+                            "Authorization": f"Bearer {_ctl_admin_key}",
                             "Content-Type": "application/json",
                             "Prefer": "return=minimal"
                         },
