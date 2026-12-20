@@ -1758,35 +1758,35 @@ def process_master_student_upload(df):
                     display_name=parent_name
                 )
 
-                if parent_username in user_map:
+                            # -------------------------------------------------
+            # 7. PROCESS PARENT/GUARDIAN
+            # -------------------------------------------------
+            if parent_name:
 
-                    if parent_role != "parent":
-                        errors.append(
-                            f"Row {idx + 2}: Parent username "
-                            f"{parent_username} already belongs to "
-                            f"another account role ({parent_role}). "
-                            "Parent account was not modified."
-                        )
-                        continue
+                # Phone is the preferred parent username.
+                # Email is the fallback stable identifier.
+                parent_username = (
+                    parent_phone
+                    if parent_phone
+                    else parent_email
+                )
 
-                else:
-                    parent_password = _generate_password()
+                if not parent_username:
+                    errors.append(
+                        f"Row {idx + 2}: {student_name} was registered, "
+                        "but the parent has neither a phone number "
+                        "nor an email. Parent account was not created."
+                    )
+                    continue
 
-                    supabase.table("users").insert({
-                        "username": parent_username,
-                        "password": hash_password(parent_password),
-                        "role": "parent",
-                        "student_name": student_name
-                    }).execute()
+                ensure_account(
+                    username=parent_username,
+                    role="parent",
+                    display_name=parent_name
+                )
 
-                    user_map[parent_username] = "parent"
-
-                    created.append({
-                        "Name": parent_name,
-                        "Username": parent_username,
-                        "Password": parent_password,
-                        "Role": "Parent"
-                    })
+                # Continue to section 8:
+                # CREATE OR UPDATE PARENT PROFILE
 
                 # ---------------------------------------------
                 # 8. CREATE OR UPDATE PARENT PROFILE
