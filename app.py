@@ -379,12 +379,29 @@ def _bulk_import_users(df, role, name_column, extra_columns=None):
     skipped = []
     errors = []
 
-    # Fetch existing usernames to avoid collisions
+        # Fetch existing usernames safely and normalize them
     try:
-        existing_rows = supabase.table("users").select("username").execute().data or []
-        taken = {r["username"] for r in existing_rows}
+        existing_rows = (
+            supabase.table("users")
+            .select("username")
+            .execute()
+            .data or []
+        )
+
+        taken = {
+            str(r["username"]).strip().casefold()
+            for r in existing_rows
+            if r.get("username") is not None
+        }
+
     except Exception as e:
-        return {"created": [], "skipped": [], "errors": [f"Could not fetch existing users: {e}"]}
+        return {
+            "created": [],
+            "skipped": [],
+            "errors": [
+                f"Could not fetch existing users: {e}"
+            ]
+        }
 
     for idx, row in df.iterrows():
         try:
@@ -392,15 +409,29 @@ def _bulk_import_users(df, role, name_column, extra_columns=None):
             if not full_name or full_name.lower() == "nan":
                 continue
 
-            # Username: from Excel if provided, else generated
-            username = str(row.get("username", "")).strip() if "username" in df.columns else ""
+                        # Username: from Excel if provided, else generated
+            username = (
+                str(row.get("username", "")).strip()
+                if "username" in df.columns
+                else ""
+            )
+
             if not username:
                 username = _generate_username(full_name, taken)
-            elif username.lower() in {t.lower() for t in taken}:
-                skipped.append({"row": idx + 2, "name": full_name, "reason": f"username '{username}' already exists"})
+
+            username_key = username.strip().casefold()
+
+            if username_key in taken:
+                skipped.append({
+                    "row": idx + 2,
+                    "name": full_name,
+                    "reason": f"username '{username}' already exists"
+                })
                 continue
-            else:
-                taken.add(username)
+
+            # Reserve username immediately to prevent duplicates
+            # within the same upload batch.
+            taken.add(username_key)
 
             # Password: from Excel if provided, else generated
             password = str(row.get("password", "")).strip() if "password" in df.columns else ""
