@@ -5221,8 +5221,8 @@ if st.session_state.get("user_role") in ["admin", "principal"]:
                     else:
                         st.error(
                             f"Control Plane update failed "
-                            f"({_save_response.status_code}). "
-                            "Check the Control Plane permissions."
+                            f"({_save_response.status_code}): "
+                            f"{_save_response.text}"
                         )
 
                 except Exception as e:
