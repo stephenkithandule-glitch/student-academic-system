@@ -11201,15 +11201,38 @@ For **every term**, the app expects 3 types of columns:
                             df_s = pd.read_excel(uploaded_students)
                             result = process_master_student_upload(df_s)
                             
-                            if result["created"]:
-                                st.success(f"✅ Successfully created {len(result['created'])} accounts!")
-                                excel_data = generate_credentials_excel(result["created"])
-                                st.download_button(
-                                    label="Download Credentials",
-                                    data=excel_data,
-                                    file_name="Student_Parent_Credentials.csv",
-                                    mime="text/csv"
+                                                        if result["created"]:
+                                st.success(
+                                    f"Successfully created {len(result['created'])} new accounts!"
                                 )
+
+                                # Export credentials for newly created accounts only.
+                                credentials_df = pd.DataFrame(result["created"])
+
+                                csv_data = credentials_df.to_csv(
+                                    index=False
+                                ).encode("utf-8-sig")
+
+                                st.download_button(
+                                    label="📥 Download Student & Parent Credentials",
+                                    data=csv_data,
+                                    file_name="Student_Parent_Credentials.csv",
+                                    mime="text/csv",
+                                    key="download_student_credentials"
+                                )
+                            else:
+                                st.info(
+                                    "No new accounts were created. "
+                                    "Existing accounts were preserved, "
+                                    "so there are no new passwords to download."
+                                )
+
+                            if result.get("skipped"):
+                                st.info(
+                                    f"{len(result['skipped'])} existing or duplicate "
+                                    "accounts/rows were skipped or preserved."
+                                )
+
                             if result["errors"]:
                                 st.error("Some rows failed to upload:")
                                 for err in result["errors"]:
