@@ -6971,46 +6971,7 @@ elif page == "Academic Results":
     
 
 
-    # --------------------------------------------------------
-    # SAVE AND SUBMIT BUTTONS
-    # --------------------------------------------------------
-    col_a, col_b = st.columns(2)
-
-    with col_a:
-        save_draft = st.button(
-            "💾 Save Draft",
-            use_container_width=True
-        )
-
-    with col_b:
-        submit_marks = st.button(
-            "✅ Submit for Approval",
-            type="primary",
-            use_container_width=True
-        )
-
-        
     
-    # --------------------------------------------------------
-    # SAVE AND SUBMIT BUTTONS
-    # --------------------------------------------------------
-
-    col_a, col_b = st.columns(2)
-
-    with col_a:
-        save_draft = st.button(
-            "💾 Save Draft",
-            use_container_width=True,
-            key="teacher_save_marks_draft"
-        )
-
-    with col_b:
-        submit_marks = st.button(
-            "✅ Submit for Approval",
-            type="primary",
-            use_container_width=True,
-            key="teacher_submit_marks"
-        )
 
     # --------------------------------------------------------
     # SAVE MARKS - AUTHORIZED TEACHER + MASTER REGISTRY
