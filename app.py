@@ -5192,6 +5192,7 @@ def login_screen():
                                 "role": user_record.get("role", "admin"), 
                                 "student_name": "ERP Test Admin",
                                 "password": db_hash or ""
+                                "must_change_password": user_record.get("must_change_password", False),
                             }
                         else:
                             st.error("❌ Invalid password.")
@@ -5226,6 +5227,9 @@ def login_screen():
                 st.session_state.user_role = user["role"]
                 st.session_state.username = user["username"]
                 st.session_state.student_name = user.get("student_name", "")
+                st.session_state.must_change_password = user.get(
+                    "must_change_password", False
+                )
                 
                                                                                 # --- AUTO-LOAD SAVED DATA FROM SUPABASE ---
                 if user["role"] not in ["student", "parent"] and st.session_state.get("data") is None:
@@ -5252,6 +5256,72 @@ def login_screen():
 
 if not st.session_state.logged_in:
     login_screen()
+    # ============================================================
+# FORCE PASSWORD CHANGE FOR RESET ACCOUNTS
+# ============================================================
+
+if st.session_state.get("must_change_password", False):
+
+    st.title("🔐 Change Temporary Password")
+
+    st.warning(
+        "Your account has a temporary password. "
+        "You must create a new password before continuing."
+    )
+
+    with st.form("forced_password_change_form"):
+
+        new_password = st.text_input(
+            "New Password",
+            type="password"
+        )
+
+        confirm_password = st.text_input(
+            "Confirm New Password",
+            type="password"
+        )
+
+        submit_password = st.form_submit_button(
+            "Update Password",
+            type="primary"
+        )
+
+    if submit_password:
+
+        if not new_password or not confirm_password:
+            st.error("Please fill in both password fields.")
+
+        elif new_password != confirm_password:
+            st.error("The passwords do not match.")
+
+        elif len(new_password) < 8:
+            st.error("Password must contain at least 8 characters.")
+
+        else:
+            try:
+                school_client = get_school_privileged_client()
+
+                school_client.table("users").update({
+                    "password": hash_password(new_password),
+                    "must_change_password": False
+                }).eq(
+                    "username",
+                    st.session_state.username
+                ).execute()
+
+                st.session_state.must_change_password = False
+
+                st.success(
+                    "Password changed successfully. "
+                    "You can now access SAM."
+                )
+
+                st.rerun()
+
+            except Exception as e:
+                st.error(f"Password update failed: {e}")
+
+    st.stop()
 
 
 # ============================================================
@@ -9898,7 +9968,7 @@ elif page == "🤖 AI Advisor":
 
 elif page == "Settings":
     st.subheader("School Profile & System Settings")
-    tab_profile, tab_password, tab_teachers, tab_clerks, tab_parents, tab_students, tab_format, tab_exams, tab_admins, tab_tt_setup, tab_ito, tab_backup, tab_bulk, tab_health = st.tabs([
+    tab_profile, tab_password, tab_teachers, tab_clerks, tab_parents, tab_students, tab_format, tab_exams, tab_admins, tab_tt_setup, tab_ito, tab_backup, tab_bulk, tab_health, tab_credentials = st.tabs([
         "🏫 School Profile",
         "🔒 Change Password",
         "👨‍🏫 Teacher Accounts",
@@ -9912,7 +9982,8 @@ elif page == "Settings":
         "🖥️ IT Officer Accounts",
         "💾 Backup & Data",
         "📥 Bulk Import",
-        "🖥️ System Health"
+        "🖥️ System Health",
+        "🔑 Credential Management"
     ])
 
     # ============================================================
