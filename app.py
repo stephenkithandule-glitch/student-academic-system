@@ -1752,7 +1752,7 @@ def process_master_student_upload(df):
                     )
                     continue
 
-                                ensure_account(
+                ensure_account(
                     username=parent_username,
                     role="parent",
                     display_name=parent_name
