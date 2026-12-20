@@ -4915,6 +4915,59 @@ for key, value in defaults.items():
 if not st.session_state.get("_settings_loaded"):
     load_school_settings()
     st.session_state["_settings_loaded"] = True
+    
+# ============================================================
+# SECURE PER-SCHOOL PRIVILEGED CLIENT
+# ============================================================
+
+def encrypt_school_service_key(service_role_key):
+    from cryptography.fernet import Fernet
+
+    secret = st.secrets.get("SCHOOL_KEYS_ENCRYPTION_SECRET", "")
+
+    if not secret:
+        raise RuntimeError("Encryption secret is missing from Streamlit Secrets.")
+
+    return Fernet(secret.encode()).encrypt(
+        service_role_key.strip().encode()
+    ).decode()
+
+
+def decrypt_school_service_key(encrypted_key):
+    from cryptography.fernet import Fernet
+
+    secret = st.secrets.get("SCHOOL_KEYS_ENCRYPTION_SECRET", "")
+
+    if not secret:
+        raise RuntimeError("Encryption secret is missing from Streamlit Secrets.")
+
+    return Fernet(secret.encode()).decrypt(
+        encrypted_key.encode()
+    ).decode()
+
+
+def get_school_privileged_client():
+    school = st.session_state.get("school")
+
+    if not school:
+        raise RuntimeError("No school is selected.")
+
+    encrypted_key = school.get("encrypted_service_role_key")
+
+    if not encrypted_key:
+        raise RuntimeError(
+            "This school has not configured its secure database key."
+        )
+
+    service_role_key = decrypt_school_service_key(encrypted_key)
+
+    from supabase import create_client
+
+    return create_client(
+        school["supabase_url"],
+        service_role_key
+    )
+
 
 # ============================================================
 # LOGIN SCREEN
@@ -5086,13 +5139,102 @@ def login_screen():
     st.stop()
 
 
+
 if not st.session_state.logged_in:
     login_screen()
 
 
 # ============================================================
+# SECURE SCHOOL KEY REGISTRATION - TEMPORARY SETUP
+# ============================================================
+
+if st.session_state.get("user_role") in ["admin", "principal"]:
+
+    with st.sidebar.expander("🔐 Secure Database Setup"):
+
+        st.caption(
+            "Register this school's privileged database key securely."
+        )
+
+        with st.form("secure_school_key_registration"):
+
+            service_key_input = st.text_input(
+                "School service-role key",
+                type="password",
+                help="Paste the service-role key from this school's Supabase project."
+            )
+
+            confirm_registration = st.checkbox(
+                "I confirm this is the correct school's service-role key."
+            )
+
+            register_key = st.form_submit_button(
+                "Encrypt and Register Key"
+            )
+
+        if register_key:
+
+            if not service_key_input.strip():
+                st.error("Please enter the service-role key.")
+
+            elif not confirm_registration:
+                st.error("Please confirm the school's key.")
+
+            else:
+                try:
+                    school = st.session_state.get("school", {})
+
+                    school_id = school.get("school_id")
+
+                    if not school_id:
+                        raise RuntimeError("School ID is missing from session.")
+
+                    encrypted_key = encrypt_school_service_key(
+                        service_key_input
+                    )
+
+                    _ctl_url = st.secrets["CONTROL_URL"].rstrip("/")
+                    _ctl_key = st.secrets["CONTROL_KEY"]
+
+                    import requests as _rq
+
+                    _save_response = _rq.patch(
+                        f"{_ctl_url}/rest/v1/schools?school_id=eq.{school_id}",
+                        headers={
+                            "apikey": _ctl_key,
+                            "Authorization": f"Bearer {_ctl_key}",
+                            "Content-Type": "application/json",
+                            "Prefer": "return=minimal"
+                        },
+                        json={
+                            "encrypted_service_role_key": encrypted_key
+                        },
+                        timeout=15
+                    )
+
+                    if _save_response.status_code in [200, 204]:
+
+                        st.success(
+                            "Encrypted school key registered successfully."
+                        )
+
+                    else:
+                        st.error(
+                            f"Control Plane update failed "
+                            f"({_save_response.status_code}). "
+                            "Check the Control Plane permissions."
+                        )
+
+                except Exception as e:
+                    st.error(
+                        f"Secure key registration failed: {e}"
+                    )
+
+
+# ============================================================
 # SIDEBAR
 # ============================================================
+;
 
 st.sidebar.title("Academic System")
 st.session_state.school_name = st.sidebar.text_input(
