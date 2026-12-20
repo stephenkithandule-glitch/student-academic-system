@@ -5187,11 +5187,11 @@ def login_screen():
                         # Temporary fallback since DB hash is currently None
                         if verify_password(password.strip(), db_hash or ""):                            
                             # Map to old format so the app doesn't break
-                            user = {
+                            uuser = {
                                 "username": user_record["username"],
-                                "role": user_record.get("role", "admin"), 
+                                "role": user_record.get("role", "admin"),
                                 "student_name": "ERP Test Admin",
-                                "password": db_hash or ""
+                                "password": db_hash or "",
                                 "must_change_password": user_record.get("must_change_password", False),
                             }
                         else:
