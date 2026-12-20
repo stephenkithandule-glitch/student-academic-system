@@ -11303,7 +11303,13 @@ For **every term**, the app expects 3 types of columns:
                             import secrets
                             import string
 
+                            
+                            
                             temporary_credentials = []
+                            reset_usernames = []
+
+                            import secrets
+                            import string
 
                             for account_username in selected_accounts:
 
@@ -11331,7 +11337,19 @@ For **every term**, the app expects 3 types of columns:
                                     "temporary_password": temporary_password
                                 })
 
+                                reset_usernames.append(account_username)
+
+                            credential_client.table(
+                                "credential_reset_audit"
+                            ).insert({
+                                "admin_username": st.session_state.username,
+                                "reset_scope": "selected_accounts",
+                                "affected_usernames": reset_usernames,
+                                "affected_count": len(reset_usernames)
+                            }).execute()
+
                             st.session_state.temporary_credentials = temporary_credentials
+
 
                             st.success(
                                 f"Successfully reset {len(temporary_credentials)} account(s)."
