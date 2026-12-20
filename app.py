@@ -6968,78 +6968,7 @@ elif page == "Academic Results":
             key=f"teacher_submit_marks_{selected_class}_{selected_subject}_{term}"
         )
 
-    # --------------------------------------------------------
-    # SAVE MARKS USING MASTER STUDENT REGISTRY
-    # --------------------------------------------------------
-
-    def save_marks(status_value):
-
-        saved = 0
-
-        for adm, value in marks_input.items():
-
-            row = class_df[
-                class_df["admission_number"].astype(str).str.strip()
-                == str(adm).strip()
-            ]
-
-            if row.empty:
-                st.warning(f"Student {adm} was not found.")
-                continue
-
-            student_name = str(row.iloc[0]["student_name"])
-
-            payload = {
-                "student_username": str(adm),
-                "student_name": student_name,
-                "class_name": selected_class,
-                "subject_name": selected_subject,
-                "term": term,
-                "mark": float(value),
-                "status": status_value,
-                "submitted_by": st.session_state.get("username"),
-                "submitted_at": (
-                    datetime.now().isoformat()
-                    if status_value == "submitted"
-                    else None
-                ),
-                "updated_at": datetime.now().isoformat(),
-            }
-
-            try:
-                supabase.table("marks").upsert(
-                    payload,
-                    on_conflict="student_username,subject_name,term"
-                ).execute()
-
-                saved += 1
-
-            except Exception as e:
-                st.error(f"Failed to save {adm}: {e}")
-
-        return saved
-
-    # --------------------------------------------------------
-    # HANDLE BUTTON ACTIONS
-    # --------------------------------------------------------
-
-    if save_draft:
-        saved = save_marks("draft")
-
-        if saved > 0:
-            st.success(f"Saved {saved} marks as draft.")
-        else:
-            st.error("No marks were saved. Check the errors above.")
-
-    if submit_marks:
-        saved = save_marks("submitted")
-
-        if saved > 0:
-            st.success(
-                f"Submitted {saved} marks for Exams Officer approval."
-            )
-        else:
-            st.error("No marks were submitted.")
+    
 
 
     # --------------------------------------------------------
@@ -7061,14 +6990,36 @@ elif page == "Academic Results":
         )
 
         
+    
+    # --------------------------------------------------------
+    # SAVE AND SUBMIT BUTTONS
+    # --------------------------------------------------------
+
+    col_a, col_b = st.columns(2)
+
+    with col_a:
+        save_draft = st.button(
+            "💾 Save Draft",
+            use_container_width=True,
+            key="teacher_save_marks_draft"
+        )
+
+    with col_b:
+        submit_marks = st.button(
+            "✅ Submit for Approval",
+            type="primary",
+            use_container_width=True,
+            key="teacher_submit_marks"
+        )
+
     # --------------------------------------------------------
     # SAVE MARKS - AUTHORIZED TEACHER + MASTER REGISTRY
     # --------------------------------------------------------
+
     def save_marks(status_value):
 
         saved = 0
 
-        # 1. Only the teacher marks-entry workflow may use this function
         if st.session_state.get("user_role") != "teacher":
             st.error("Only authorized teachers may save marks here.")
             return 0
@@ -7085,7 +7036,7 @@ elif page == "Academic Results":
             st.error("Logged-in username is missing.")
             return 0
 
-        # 2. Verify the logged-in teacher account
+        # 1. Verify teacher account
         try:
             user_result = (
                 supabase.table("users")
@@ -7096,14 +7047,14 @@ elif page == "Academic Results":
 
             user_rows = user_result.data or []
 
-            if not user_rows:
-                st.error("Teacher account could not be verified.")
+            if len(user_rows) != 1:
+                st.error("Teacher account is missing or duplicated.")
                 return 0
 
             teacher_user = user_rows[0]
 
             if teacher_user.get("role") != "teacher":
-                st.error("This account is not authorized for teacher marks entry.")
+                st.error("This account is not authorized.")
                 return 0
 
             teacher_code = str(
@@ -7118,7 +7069,7 @@ elif page == "Academic Results":
             st.error(f"Could not verify teacher account: {e}")
             return 0
 
-        # 3. Resolve teacher profile
+        # 2. Resolve teacher profile
         try:
             teacher_result = (
                 supabase.table("tt_teachers")
@@ -7139,7 +7090,7 @@ elif page == "Academic Results":
             st.error(f"Could not verify teacher profile: {e}")
             return 0
 
-        # 4. Verify exact class + subject teaching allocation
+        # 3. Verify class and subject allocation
         try:
             allocation_result = (
                 supabase.table("tt_class_teacher")
@@ -7173,7 +7124,7 @@ elif page == "Academic Results":
             st.error(f"Could not verify teaching allocation: {e}")
             return 0
 
-        # 5. Retrieve the correct school's privileged client
+        # 4. Initialize privileged client
         try:
             marks_client = get_school_privileged_client()
 
@@ -7181,7 +7132,7 @@ elif page == "Academic Results":
             st.error(f"Could not initialize secure marks client: {e}")
             return 0
 
-        # 6. Save only verified students in the selected class register
+        # 5. Save verified students
         for adm, value in marks_input.items():
 
             row = class_df[
@@ -7190,9 +7141,7 @@ elif page == "Academic Results":
             ]
 
             if row.empty:
-                st.warning(
-                    f"Student {adm} was not found in the class register."
-                )
+                st.warning(f"Student {adm} was not found.")
                 continue
 
             student_name = str(row.iloc[0]["student_name"])
@@ -7207,7 +7156,7 @@ elif page == "Academic Results":
                     continue
 
             except (TypeError, ValueError):
-                st.warning(f"Invalid mark entered for student {adm}.")
+                st.warning(f"Invalid mark for student {adm}.")
                 continue
 
             payload = {
@@ -7228,7 +7177,6 @@ elif page == "Academic Results":
             }
 
             try:
-                # 7. Check existing register row before modifying it
                 existing_result = (
                     marks_client.table("marks")
                     .select("id, status")
@@ -7243,12 +7191,13 @@ elif page == "Academic Results":
 
                 if len(existing_rows) > 1:
                     st.error(
-                        f"Duplicate marks records found for {adm}. "
-                        "Resolve duplicates before saving."
+                        f"Duplicate records found for {adm}. "
+                        "Resolve them before saving."
                     )
                     continue
 
                 if existing_rows:
+
                     existing = existing_rows[0]
                     existing_status = str(
                         existing.get("status", "draft")
@@ -7269,6 +7218,7 @@ elif page == "Academic Results":
                     )
 
                 else:
+
                     marks_client.table("marks").insert(
                         payload
                     ).execute()
@@ -7277,6 +7227,30 @@ elif page == "Academic Results":
 
             except Exception as e:
                 st.error(f"Failed to save {adm}: {e}")
+
+        
+
+    # --------------------------------------------------------
+    # HANDLE BUTTON ACTIONS
+    # --------------------------------------------------------
+
+    if save_draft:
+        saved = save_marks("draft")
+
+        if saved > 0:
+            st.success(f"Saved {saved} marks as draft.")
+        else:
+            st.error("No marks were saved. Check the errors above.")
+
+    if submit_marks:
+        saved = save_marks("submitted")
+
+        if saved > 0:
+            st.success(
+                f"Submitted {saved} marks for Exams Officer approval."
+            )
+        else:
+            st.error("No marks were submitted.")
 
         return saved
 
