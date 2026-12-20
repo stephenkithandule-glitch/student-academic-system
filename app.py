@@ -11194,7 +11194,7 @@ For **every term**, the app expects 3 types of columns:
                 
                 st.markdown("**Upload Filled Student File:**")
                 uploaded_students = st.file_uploader("Choose Student Excel", type=["xlsx"], key="student_upload")
-                                if uploaded_students:
+                if uploaded_students:
                     st.success("File loaded. Click below to process.")
 
                     if st.button("Process Student Upload", type="primary"):
