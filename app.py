@@ -11177,6 +11177,7 @@ For **every term**, the app expects 3 types of columns:
             st.write(f"**Academic Year:** {st.session_state.get('academic_year', '')}")
             st.write(f"**Current Term:** {st.session_state.get('current_term', '')}")
             
+    
     # ============================================================
     # TAB 15: Credential Management
     # ============================================================
@@ -11184,16 +11185,20 @@ For **every term**, the app expects 3 types of columns:
 
         if st.session_state.user_role not in ["admin", "principal"]:
             st.error("🔒 Credential Management is restricted to school administrators.")
+
         else:
             st.subheader("🔑 Credential Management")
             st.caption(
-                "Reset account passwords without changing usernames, "
-                "student records, or parent-child links."
+                "Reset individual or multiple account passwords without "
+                "changing usernames, student records, or parent-child links."
             )
 
             try:
                 credential_client = get_school_privileged_client()
 
+                # ------------------------------------------------
+                # 1. LOAD USER ACCOUNTS
+                # ------------------------------------------------
                 users_result = (
                     credential_client.table("users")
                     .select("username,role,student_name,must_change_password")
@@ -11205,9 +11210,85 @@ For **every term**, the app expects 3 types of columns:
 
                 if not credential_users:
                     st.info("No user accounts found.")
+
                 else:
                     credential_df = pd.DataFrame(credential_users)
 
+                    # ------------------------------------------------
+                    # 2. LOAD CORRECT NAMES FOR EACH ACCOUNT TYPE
+                    # ------------------------------------------------
+                    student_result = (
+                        credential_client.table("students")
+                        .select("username,student_full_name")
+                        .execute()
+                    )
+
+                    parent_result = (
+                        credential_client.table("parents")
+                        .select("username,parent_name")
+                        .execute()
+                    )
+
+                    # Keep all names where duplicate student usernames exist.
+                    student_names = {}
+
+                    for record in student_result.data or []:
+                        username = str(record.get("username", "")).strip()
+                        full_name = str(
+                            record.get("student_full_name", "")
+                        ).strip()
+
+                        if username and full_name:
+                            student_names.setdefault(username, [])
+
+                            if full_name not in student_names[username]:
+                                student_names[username].append(full_name)
+
+                    parent_names = {}
+
+                    for record in parent_result.data or []:
+                        username = str(record.get("username", "")).strip()
+                        parent_name = str(
+                            record.get("parent_name", "")
+                        ).strip()
+
+                        if username and parent_name:
+                            parent_names[username] = parent_name
+
+                    # ------------------------------------------------
+                    # 3. CREATE ROLE-APPROPRIATE ACCOUNT NAMES
+                    # ------------------------------------------------
+                    def get_credential_account_name(row):
+
+                        username = str(row.get("username", "")).strip()
+                        role = str(row.get("role", "")).lower().strip()
+
+                        if role == "student":
+                            names = student_names.get(username, [])
+
+                            if names:
+                                return " / ".join(names)
+
+                        elif role == "parent":
+                            name = parent_names.get(username)
+
+                            if name:
+                                return name
+
+                        # Fallback for teachers and other account types.
+                        return (
+                            str(row.get("student_name") or "").strip()
+                            or "Name not available"
+                        )
+
+                    credential_df["account_name"] = credential_df.apply(
+                        get_credential_account_name,
+                        axis=1
+                    )
+
+                    # ------------------------------------------------
+                    # 4. FILTER ACCOUNTS BY ROLE
+                    # ------------------------------------------------
                     st.markdown("### Select Accounts")
 
                     role_filter = st.selectbox(
@@ -11223,8 +11304,11 @@ For **every term**, the app expects 3 types of columns:
                             credential_df["role"] == role_filter
                         ]
 
+                    # ------------------------------------------------
+                    # 5. SEARCH BY USERNAME OR CORRECT ACCOUNT NAME
+                    # ------------------------------------------------
                     search_username = st.text_input(
-                        "Search username or name",
+                        "Search username or account name",
                         key="credential_search"
                     )
 
@@ -11236,33 +11320,63 @@ For **every term**, the app expects 3 types of columns:
                                 search_text, na=False
                             )
                             |
-                            credential_df["student_name"].fillna("").astype(str).str.lower().str.contains(
+                            credential_df["account_name"].astype(str).str.lower().str.contains(
                                 search_text, na=False
                             )
                         ]
 
+                    # Display the filtered accounts.
                     st.dataframe(
-                        credential_df[["username", "role", "student_name", "must_change_password"]],
+                        credential_df[
+                            [
+                                "username",
+                                "role",
+                                "account_name",
+                                "must_change_password"
+                            ]
+                        ],
                         use_container_width=True,
                         hide_index=True
                     )
 
-                    account_options = credential_df["username"].tolist()
+                    # ------------------------------------------------
+                    # 6. INDIVIDUAL ACCOUNT SELECTION
+                    # ------------------------------------------------
+                    account_options = credential_df["username"].astype(str).tolist()
+
+                    account_labels = {}
+
+                    for _, row in credential_df.iterrows():
+                        username = str(row["username"])
+                        account_labels[username] = (
+                            f"{username} — {row['account_name']} "
+                            f"({row['role']})"
+                        )
 
                     selected_accounts = st.multiselect(
-                        "Choose account(s) to reset",
-                        account_options,
+                        "Choose individual account(s) to reset",
+                        options=account_options,
+                        format_func=lambda username: account_labels.get(
+                            username, username
+                        ),
                         key="credential_selected_accounts"
                     )
 
+                    st.caption(
+                        f"{len(selected_accounts)} account(s) selected."
+                    )
+
+                    # ------------------------------------------------
+                    # 7. WHOLE-SCHOOL RESET CONTROL
+                    # ------------------------------------------------
                     reset_all = st.checkbox(
                         "Reset ALL accounts in this school",
                         key="credential_reset_all"
                     )
 
                     st.warning(
-                        "Resetting a password will invalidate the current password "
-                        "and require the account holder to change the temporary "
+                        "Resetting a password invalidates the current password "
+                        "and requires the account holder to change the temporary "
                         "password at their next login."
                     )
 
@@ -11271,6 +11385,9 @@ For **every term**, the app expects 3 types of columns:
                         key="credential_confirm_reset"
                     )
 
+                    # ------------------------------------------------
+                    # 8. RESET PASSWORDS
+                    # ------------------------------------------------
                     if st.button(
                         "🔄 Reset Passwords",
                         type="primary",
@@ -11280,20 +11397,10 @@ For **every term**, the app expects 3 types of columns:
                         if not confirm_reset:
                             st.error("Please confirm the password reset first.")
 
-                        elif reset_all and not st.session_state.get(
-                            "credential_confirm_reset", False
-                        ):
-                            st.error("Please confirm the reset.")
-
-                        elif reset_all and not st.session_state.get(
-                            "credential_confirm_reset", False
-                        ):
-                            st.error("Please confirm the reset.")
-
                         elif reset_all:
                             st.error(
-                                "Whole-school reset requires an additional "
-                                "confirmation step. It is not enabled yet."
+                                "Whole-school reset is not enabled yet. "
+                                "Please select individual accounts instead."
                             )
 
                         elif not selected_accounts:
@@ -11303,13 +11410,8 @@ For **every term**, the app expects 3 types of columns:
                             import secrets
                             import string
 
-                            
-                            
                             temporary_credentials = []
                             reset_usernames = []
-
-                            import secrets
-                            import string
 
                             for account_username in selected_accounts:
 
@@ -11333,18 +11435,25 @@ For **every term**, the app expects 3 types of columns:
                                 ).execute()
 
                                 account_info = credential_df[
-                                    credential_df["username"] == account_username
+                                    credential_df["username"].astype(str)
+                                    == str(account_username)
                                 ].iloc[0]
-                                
+
                                 temporary_credentials.append({
                                     "username": account_username,
-                                    "account_name": account_info.get("student_name", "") or "Name not available",
+                                    "account_name": account_info.get(
+                                        "account_name",
+                                        "Name not available"
+                                    ),
                                     "role": account_info.get("role", ""),
                                     "temporary_password": temporary_password
                                 })
 
                                 reset_usernames.append(account_username)
 
+                            # ------------------------------------------------
+                            # 9. SAVE RESET AUDIT
+                            # ------------------------------------------------
                             credential_client.table(
                                 "credential_reset_audit"
                             ).insert({
@@ -11354,16 +11463,22 @@ For **every term**, the app expects 3 types of columns:
                                 "affected_count": len(reset_usernames)
                             }).execute()
 
-                            st.session_state.temporary_credentials = temporary_credentials
-
+                            st.session_state.temporary_credentials = (
+                                temporary_credentials
+                            )
 
                             st.success(
-                                f"Successfully reset {len(temporary_credentials)} account(s)."
+                                f"Successfully reset "
+                                f"{len(temporary_credentials)} account(s)."
                             )
 
                             st.rerun()
 
+                    # ------------------------------------------------
+                    # 10. DISPLAY AND DOWNLOAD TEMPORARY CREDENTIALS
+                    # ------------------------------------------------
                     if st.session_state.get("temporary_credentials"):
+
                         st.markdown("### 📥 Temporary Credentials")
 
                         temp_df = pd.DataFrame(
@@ -11383,8 +11498,12 @@ For **every term**, the app expects 3 types of columns:
                             mime="text/csv",
                             key="credential_download_csv"
                         )
-                        
+
                     st.divider()
+
+                    # ------------------------------------------------
+                    # 11. PASSWORD RESET AUDIT HISTORY
+                    # ------------------------------------------------
                     st.markdown("### 📋 Password Reset Audit History")
 
                     try:
@@ -11414,6 +11533,7 @@ For **every term**, the app expects 3 types of columns:
                                 use_container_width=True,
                                 hide_index=True
                             )
+
                         else:
                             st.info("No password reset history yet.")
 
@@ -11421,7 +11541,6 @@ For **every term**, the app expects 3 types of columns:
                         st.warning(
                             f"Could not load reset history: {audit_error}"
                         )
-
 
             except Exception as e:
                 st.error(f"Credential Management error: {e}")
