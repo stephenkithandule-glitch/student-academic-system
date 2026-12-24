@@ -11332,8 +11332,14 @@ For **every term**, the app expects 3 types of columns:
                                     "username", account_username
                                 ).execute()
 
+                                account_info = credential_df[
+                                    credential_df["username"] == account_username
+                                ].iloc[0]
+                                
                                 temporary_credentials.append({
                                     "username": account_username,
+                                    "account_name": account_info.get("student_name", "") or "Name not available",
+                                    "role": account_info.get("role", ""),
                                     "temporary_password": temporary_password
                                 })
 
