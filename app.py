@@ -7722,6 +7722,88 @@ elif page == "Academic Results":
         except Exception as e:
             st.error(f"Could not initialize secure marks client: {e}")
             return 0
+            
+        # --------------------------------------------------------
+        # 4B. SUBMISSION-WIDE MARKS VERIFICATION
+        # --------------------------------------------------------
+
+        if status_value == "submitted":
+
+            validation_errors = []
+
+            # Check for duplicate student admission numbers
+            if "admission_number" in class_df.columns:
+
+                class_admissions = (
+                    class_df["admission_number"]
+                    .astype(str)
+                    .str.strip()
+                )
+
+                duplicated_admissions = class_admissions[
+                    class_admissions.duplicated(keep=False)
+                ].unique().tolist()
+
+                if duplicated_admissions:
+                    validation_errors.append(
+                        "Duplicate students in class register: "
+                        + ", ".join(duplicated_admissions)
+                    )
+
+            # Check every student in the class register
+            for _, student_row in class_df.iterrows():
+
+                adm = str(
+                    student_row.get("admission_number", "")
+                ).strip()
+
+                if not adm:
+                    validation_errors.append(
+                        "A student has a missing admission number."
+                    )
+                    continue
+
+                if adm not in marks_input:
+                    validation_errors.append(
+                        f"{adm}: No mark was entered."
+                    )
+                    continue
+
+                value = marks_input[adm]
+
+                if value is None or pd.isna(value) or str(value).strip() == "":
+                    validation_errors.append(
+                        f"{adm}: Mark is missing."
+                    )
+                    continue
+
+                try:
+                    checked_mark = float(value)
+
+                    if not 0 <= checked_mark <= 100:
+                        validation_errors.append(
+                            f"{adm}: Mark {checked_mark} is outside "
+                            "the allowed range of 0–100."
+                        )
+
+                except (TypeError, ValueError):
+                    validation_errors.append(
+                        f"{adm}: Mark is not a valid number."
+                    )
+
+            # Stop the entire submission if any errors exist
+            if validation_errors:
+
+                st.error(
+                    "🚫 Submission blocked. Please correct these "
+                    "marks before submitting."
+                )
+
+                for error in validation_errors:
+                    st.warning(error)
+
+                return 0
+
 
         # 5. Save verified students
         for adm, value in marks_input.items():
