@@ -5177,6 +5177,19 @@ def login_screen():
                     result = _school_client.table("users").select("*").eq("username", username).execute()
                     
                     if result.data:
+                        check = (
+                            marks_client.table("marks")
+                            .select("student_username, student_name, mark, status")
+                            .eq("class_name", selected_group[0])
+                            .eq("subject_name", selected_group[1])
+                            .eq("term", selected_group[2])
+                            .eq("submitted_by", selected_group[3])
+                            .eq("status", "rejected")
+                            .execute()
+                        )
+
+st.write("DEBUG: Marks immediately after rejection")
+st.dataframe(pd.DataFrame(check.data))
                         st.success("✅ DEBUG: Found user in NEW ERP table!")
                         user_record = result.data[0]
                         
