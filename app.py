@@ -7488,8 +7488,8 @@ elif page == "Academic Results":
         for r in rows:
             adm_key = str(r["student_username"]).strip()
         
-                if adm_key.endswith(".0") and adm_key[:-2].isdigit():
-                    adm_key = adm_key[:-2]
+            if adm_key.endswith(".0") and adm_key[:-2].isdigit():
+                adm_key = adm_key[:-2]
             
                 existing_marks[adm_key] = r
 
