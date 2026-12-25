@@ -7562,7 +7562,6 @@ elif page == "Academic Results":
             "Marks": st.column_config.NumberColumn(
                 "Marks (out of 100)",
                 min_value=0,
-                max_value=100,
                 step=1,
                 format="%.0f"
             )
