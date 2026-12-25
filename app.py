@@ -6182,6 +6182,202 @@ if page == "Dashboard":
                 st.rerun()
 
         st.stop()
+            # ============================================================
+    # EXAMS OFFICER DASHBOARD
+    # ============================================================
+    if st.session_state.user_role == "exams":
+
+        st.title("📝 Exams Officer Dashboard")
+        st.caption(
+            "Examination Management • Marks Review • Academic Results"
+        )
+
+        # ---------------------------------------------
+        # LOAD MARKS FROM DATABASE
+        # ---------------------------------------------
+        try:
+            marks_client = get_school_privileged_client()
+
+            marks_data = (
+                marks_client.table("marks")
+                .select("*")
+                .execute()
+                .data or []
+            )
+
+            marks_df = pd.DataFrame(marks_data)
+
+        except Exception as e:
+            st.error(f"Could not load examination records: {e}")
+            marks_df = pd.DataFrame()
+
+        # ---------------------------------------------
+        # PREPARE EXAMINATION STATISTICS
+        # ---------------------------------------------
+        if not marks_df.empty:
+
+            if "is_voided" in marks_df.columns:
+                marks_df = marks_df[
+                    marks_df["is_voided"].fillna(False) == False
+                ]
+
+            status_col = marks_df["status"].fillna("").str.lower()
+
+            pending_df = marks_df[status_col == "submitted"]
+            approved_df = marks_df[status_col == "approved"]
+            draft_df = marks_df[status_col == "draft"]
+
+            rejected_df = marks_df[
+                (status_col == "rejected") |
+                (marks_df.get(
+                    "rejection_reason",
+                    pd.Series("", index=marks_df.index)
+                ).fillna("").astype(str).str.strip() != "")
+            ]
+
+            pending_count = len(pending_df)
+            approved_count = len(approved_df)
+            rejected_count = len(rejected_df)
+            draft_count = len(draft_df)
+
+        else:
+            pending_df = pd.DataFrame()
+            approved_df = pd.DataFrame()
+            rejected_df = pd.DataFrame()
+
+            pending_count = 0
+            approved_count = 0
+            rejected_count = 0
+            draft_count = 0
+
+        # ---------------------------------------------
+        # KPI CARDS
+        # ---------------------------------------------
+        col1, col2, col3, col4 = st.columns(4)
+
+        col1.metric(
+            "⏳ Pending Review",
+            pending_count
+        )
+
+        col2.metric(
+            "✅ Approved Marks",
+            approved_count
+        )
+
+        col3.metric(
+            "↩️ Rejected / Returned",
+            rejected_count
+        )
+
+        col4.metric(
+            "📝 Teacher Drafts",
+            draft_count
+        )
+
+        st.markdown("---")
+
+        # ---------------------------------------------
+        # PENDING MARKS REVIEW
+        # ---------------------------------------------
+        st.subheader("📋 Pending Marks Submissions")
+
+        if not pending_df.empty:
+
+            submission_summary = (
+                pending_df.groupby(
+                    [
+                        "class_name",
+                        "subject_name",
+                        "term",
+                        "submitted_by"
+                    ],
+                    dropna=False
+                )
+                .size()
+                .reset_index(name="Students")
+            )
+
+            submission_summary.columns = [
+                "Class",
+                "Subject",
+                "Term",
+                "Submitted By",
+                "Student Entries"
+            ]
+
+            st.dataframe(
+                submission_summary,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.info(
+                "These submissions are awaiting examination review."
+            )
+
+        else:
+            st.success(
+                "No marks submissions are currently awaiting review."
+            )
+
+        # ---------------------------------------------
+        # APPROVED MARKS OVERVIEW
+        # ---------------------------------------------
+        st.markdown("---")
+        st.subheader("📊 Approved Marks Overview")
+
+        if not approved_df.empty:
+
+            approved_summary = (
+                approved_df.groupby(
+                    ["class_name", "subject_name", "term"],
+                    dropna=False
+                )
+                .size()
+                .reset_index(name="Approved Students")
+            )
+
+            st.dataframe(
+                approved_summary,
+                use_container_width=True,
+                hide_index=True
+            )
+
+        else:
+            st.info("No approved marks records found yet.")
+
+        # ---------------------------------------------
+        # REJECTED / RETURNED MARKS
+        # ---------------------------------------------
+        st.markdown("---")
+        st.subheader("↩️ Returned Marks for Correction")
+
+        if not rejected_df.empty:
+
+            rejection_columns = [
+                col for col in [
+                    "class_name",
+                    "subject_name",
+                    "term",
+                    "student_name",
+                    "student_username",
+                    "rejection_reason",
+                    "submitted_by"
+                ]
+                if col in rejected_df.columns
+            ]
+
+            st.dataframe(
+                rejected_df[rejection_columns],
+                use_container_width=True,
+                hide_index=True
+            )
+
+        else:
+            st.success("No rejected or returned marks records.")
+
+        st.stop()
 
     
     # ============================================================
