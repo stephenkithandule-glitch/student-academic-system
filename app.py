@@ -7486,7 +7486,12 @@ elif page == "Academic Results":
         )
 
         for r in rows:
-            existing_marks[str(r["student_username"])] = r
+            adm_key = str(r["student_username"]).strip()
+        
+                if adm_key.endswith(".0") and adm_key[:-2].isdigit():
+                    adm_key = adm_key[:-2]
+            
+                existing_marks[adm_key] = r
 
     except Exception as e:
         st.error(f"Could not retrieve existing marks: {e}")
@@ -7502,6 +7507,9 @@ elif page == "Academic Results":
 
     for _, srow in class_df.iterrows():
         adm = str(srow["admission_number"]).strip()
+
+        if adm.endswith(".0") and adm[:-2].isdigit():
+            adm = adm[:-2]
 
         previous = existing_marks.get(adm, {})
         current_mark = previous.get("mark")
@@ -7541,6 +7549,7 @@ elif page == "Academic Results":
     # --------------------------------------------------------
     # CONTINUOUS CLASS MARKS REGISTER
     # --------------------------------------------------------
+    register_status_key = "_".join(sorted(existing_statuses)) or "empty"
 
     edited_register = st.data_editor(
         register_df,
@@ -7566,7 +7575,7 @@ elif page == "Academic Results":
                 format="%.0f"
             )
         },
-        key=f"marks_register_{selected_class}_{selected_subject}_{term}"
+        key=f"marks_register_{selected_class}_{selected_subject}_{term}_{register_status_key}"
     )
 
     marks_input = {
