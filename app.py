@@ -6447,6 +6447,19 @@ if page == "Dashboard":
 
                         try:
                             marks_client = get_school_privileged_client()
+                            before_return = (
+                            marks_client.table("marks")
+                            .select("id, student_username, student_name, mark, status")
+                            .eq("class_name", selected_group[0])
+                            .eq("subject_name", selected_group[1])
+                            .eq("term", selected_group[2])
+                            .eq("submitted_by", selected_group[3])
+                            .eq("status", "submitted")
+                            .execute()
+                        )
+                        
+                        st.write("MARKS BEFORE REJECTION")
+                        st.dataframe(pd.DataFrame(before_return.data))
 
                             result = (
                                 marks_client.table("marks")
