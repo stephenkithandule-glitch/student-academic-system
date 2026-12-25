@@ -6277,6 +6277,7 @@ if page == "Dashboard":
 
         st.markdown("---")
 
+        
         # ---------------------------------------------
         # PENDING MARKS REVIEW
         # ---------------------------------------------
@@ -6284,7 +6285,7 @@ if page == "Dashboard":
 
         if not pending_df.empty:
 
-            submission_summary = (
+            submission_groups = (
                 pending_df.groupby(
                     [
                         "class_name",
@@ -6298,28 +6299,180 @@ if page == "Dashboard":
                 .reset_index(name="Students")
             )
 
-            submission_summary.columns = [
-                "Class",
-                "Subject",
-                "Term",
-                "Submitted By",
-                "Student Entries"
-            ]
-
             st.dataframe(
-                submission_summary,
+                submission_groups.rename(columns={
+                    "class_name": "Class",
+                    "subject_name": "Subject",
+                    "term": "Term",
+                    "submitted_by": "Submitted By",
+                    "Students": "Student Entries"
+                }),
                 use_container_width=True,
                 hide_index=True
             )
 
+            st.markdown("---")
+            st.subheader("🔍 Review Individual Submission")
+
+            group_options = [
+                (
+                    row["class_name"],
+                    row["subject_name"],
+                    row["term"],
+                    row["submitted_by"]
+                )
+                for _, row in submission_groups.iterrows()
+            ]
+
+            selected_group = st.selectbox(
+                "Select submission to review",
+                group_options,
+                format_func=lambda x: (
+                    f"{x[0]} | {x[1]} | {x[2]} | Teacher: {x[3]}"
+                ),
+                key="exams_review_submission"
+            )
+
+            selected_marks = pending_df[
+                (pending_df["class_name"] == selected_group[0]) &
+                (pending_df["subject_name"] == selected_group[1]) &
+                (pending_df["term"] == selected_group[2]) &
+                (pending_df["submitted_by"] == selected_group[3])
+            ].copy()
+
+            st.write(
+                f"**Class:** {selected_group[0]}  \n"
+                f"**Subject:** {selected_group[1]}  \n"
+                f"**Term:** {selected_group[2]}  \n"
+                f"**Submitted By:** {selected_group[3]}"
+            )
+
+            review_columns = [
+                col for col in [
+                    "student_username",
+                    "student_name",
+                    "mark",
+                    "status",
+                    "submitted_at"
+                ]
+                if col in selected_marks.columns
+            ]
+
+            st.dataframe(
+                selected_marks[review_columns],
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.markdown("---")
+
+            st.subheader("⚖️ Submission Decision")
+
+            rejection_reason = st.text_area(
+                "Reason for returning submission (required for rejection)",
+                key="exams_rejection_reason"
+            )
+
+            approve_col, reject_col = st.columns(2)
+
+            with approve_col:
+
+                if st.button(
+                    "✅ Approve Submission",
+                    type="primary",
+                    key="approve_marks_submission"
+                ):
+
+                    try:
+                        marks_client = get_school_privileged_client()
+
+                        result = (
+                            marks_client.table("marks")
+                            .update({
+                                "status": "approved",
+                                "approved_by": st.session_state.username,
+                                "approved_at": pd.Timestamp.now().isoformat(),
+                                "rejection_reason": None
+                            })
+                            .eq("class_name", selected_group[0])
+                            .eq("subject_name", selected_group[1])
+                            .eq("term", selected_group[2])
+                            .eq("submitted_by", selected_group[3])
+                            .eq("status", "submitted")
+                            .select("id")
+                            .execute()
+                        )
+
+                        if result.data:
+                            st.success(
+                                f"Approved {len(result.data)} student marks successfully."
+                            )
+                            st.rerun()
+                        else:
+                            st.warning(
+                                "No pending submitted marks were updated. "
+                                "They may already have been reviewed."
+                            )
+
+                    except Exception as e:
+                        st.error(f"Approval failed: {e}")
+
+            with reject_col:
+
+                if st.button(
+                    "↩️ Return for Correction",
+                    key="reject_marks_submission"
+                ):
+
+                    if not rejection_reason.strip():
+
+                        st.warning(
+                            "Please enter a reason before returning the submission."
+                        )
+
+                    else:
+
+                        try:
+                            marks_client = get_school_privileged_client()
+
+                            result = (
+                                marks_client.table("marks")
+                                .update({
+                                    "status": "rejected",
+                                    "rejection_reason": rejection_reason.strip()
+                                })
+                                .eq("class_name", selected_group[0])
+                                .eq("subject_name", selected_group[1])
+                                .eq("term", selected_group[2])
+                                .eq("submitted_by", selected_group[3])
+                                .eq("status", "submitted")
+                                .select("id")
+                                .execute()
+                            )
+
+                            if result.data:
+                                st.success(
+                                    f"Returned {len(result.data)} marks for correction."
+                                )
+                                st.rerun()
+                            else:
+                                st.warning(
+                                    "No pending submitted marks were updated."
+                                )
+
+                        except Exception as e:
+                            st.error(f"Returning submission failed: {e}")
+
             st.info(
-                "These submissions are awaiting examination review."
+                "Review the individual student marks before approving "
+                "or returning the submission."
             )
 
         else:
             st.success(
                 "No marks submissions are currently awaiting review."
             )
+
 
         # ---------------------------------------------
         # APPROVED MARKS OVERVIEW
