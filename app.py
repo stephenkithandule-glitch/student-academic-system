@@ -6634,6 +6634,107 @@ if page == "Dashboard":
             <div style="font-size: 14px;">🔴 You have 2 classes pending marks submission.</div>
         </div>
         """, unsafe_allow_html=True)
+        
+        # ---------------------------------------------
+        # RETURNED MARKS FOR CORRECTION
+        # ---------------------------------------------
+        st.markdown("---")
+        st.subheader("↩️ Returned Marks for Correction")
+
+        teacher_username = str(
+            st.session_state.get("username", "")
+        ).strip()
+
+        try:
+            marks_client = get_school_privileged_client()
+
+            returned_marks = (
+                marks_client.table("marks")
+                .select(
+                    "id, class_name, subject_name, term, "
+                    "student_name, student_username, mark, "
+                    "rejection_reason, submitted_by"
+                )
+                .eq("submitted_by", teacher_username)
+                .eq("status", "rejected")
+                .execute()
+                .data or []
+            )
+
+            returned_df = pd.DataFrame(returned_marks)
+
+            if not returned_df.empty:
+
+                st.warning(
+                    f"You have {len(returned_df)} student marks "
+                    "returned by the Exams Officer for correction."
+                )
+
+                returned_summary = (
+                    returned_df.groupby(
+                        [
+                            "class_name",
+                            "subject_name",
+                            "term"
+                        ],
+                        dropna=False
+                    )
+                    .size()
+                    .reset_index(name="Returned Students")
+                )
+
+                st.dataframe(
+                    returned_summary.rename(columns={
+                        "class_name": "Class",
+                        "subject_name": "Subject",
+                        "term": "Term"
+                    }),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                st.markdown("### 📝 Correction Details")
+
+                for _, returned_record in returned_df.iterrows():
+
+                    with st.expander(
+                        f"{returned_record.get('class_name', '')} | "
+                        f"{returned_record.get('subject_name', '')} | "
+                        f"{returned_record.get('student_name', '')}"
+                    ):
+
+                        st.write(
+                            f"**Term:** {returned_record.get('term', '')}"
+                        )
+
+                        st.write(
+                            f"**Current Mark:** "
+                            f"{returned_record.get('mark', '')}"
+                        )
+
+                        st.error(
+                            " **Exams Officer's Reason:**\n\n"
+                            f"{returned_record.get('rejection_reason') or 'No reason provided'}"
+                        )
+
+                if st.button(
+                    "📝 Open Academic Results to Correct Marks",
+                    type="primary",
+                    use_container_width=True
+                ):
+                    st.query_params["go"] = "Academic Results"
+                    st.rerun()
+
+            else:
+                st.success(
+                    "No marks have been returned to you for correction."
+                )
+
+        except Exception as e:
+            st.error(
+                f"Could not load returned marks: {e}"
+            )
+
 
         # --- TEACHER QUICK ACTIONS ---
         st.markdown("#### ⚡ Quick Actions")
