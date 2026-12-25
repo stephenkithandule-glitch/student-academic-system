@@ -5187,9 +5187,9 @@ def login_screen():
                             .eq("status", "rejected")
                             .execute()
                         )
-
-st.write("DEBUG: Marks immediately after rejection")
-st.dataframe(pd.DataFrame(check.data))
+                        
+                        st.write("DEBUG: Marks immediately after rejection")
+                        st.dataframe(pd.DataFrame(check.data))
                         st.success("✅ DEBUG: Found user in NEW ERP table!")
                         user_record = result.data[0]
                         
