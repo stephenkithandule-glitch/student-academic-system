@@ -379,12 +379,29 @@ def _bulk_import_users(df, role, name_column, extra_columns=None):
     skipped = []
     errors = []
 
-    # Fetch existing usernames to avoid collisions
+        # Fetch existing usernames safely and normalize them
     try:
-        existing_rows = supabase.table("users").select("username").execute().data or []
-        taken = {r["username"] for r in existing_rows}
+        existing_rows = (
+            supabase.table("users")
+            .select("username")
+            .execute()
+            .data or []
+        )
+
+        taken = {
+            str(r["username"]).strip().casefold()
+            for r in existing_rows
+            if r.get("username") is not None
+        }
+
     except Exception as e:
-        return {"created": [], "skipped": [], "errors": [f"Could not fetch existing users: {e}"]}
+        return {
+            "created": [],
+            "skipped": [],
+            "errors": [
+                f"Could not fetch existing users: {e}"
+            ]
+        }
 
     for idx, row in df.iterrows():
         try:
@@ -392,15 +409,29 @@ def _bulk_import_users(df, role, name_column, extra_columns=None):
             if not full_name or full_name.lower() == "nan":
                 continue
 
-            # Username: from Excel if provided, else generated
-            username = str(row.get("username", "")).strip() if "username" in df.columns else ""
+                        # Username: from Excel if provided, else generated
+            username = (
+                str(row.get("username", "")).strip()
+                if "username" in df.columns
+                else ""
+            )
+
             if not username:
                 username = _generate_username(full_name, taken)
-            elif username.lower() in {t.lower() for t in taken}:
-                skipped.append({"row": idx + 2, "name": full_name, "reason": f"username '{username}' already exists"})
+
+            username_key = username.strip().casefold()
+
+            if username_key in taken:
+                skipped.append({
+                    "row": idx + 2,
+                    "name": full_name,
+                    "reason": f"username '{username}' already exists"
+                })
                 continue
-            else:
-                taken.add(username)
+
+            # Reserve username immediately to prevent duplicates
+            # within the same upload batch.
+            taken.add(username_key)
 
             # Password: from Excel if provided, else generated
             password = str(row.get("password", "")).strip() if "password" in df.columns else ""
@@ -615,6 +646,58 @@ def _bulk_import_periods(df):
             errors.append({"row": idx + 2, "period": str(row.get("period no", "")), "error": str(e)})
 
     return {"created": created, "errors": errors}
+    # ============================================================
+# TEACHER ACCOUNT HELPER FUNCTIONS
+# ============================================================
+
+def get_teachers():
+    try:
+        result = (
+            supabase.table("users")
+            .select("username,student_name")
+            .eq("role", "teacher")
+            .order("username")
+            .execute()
+        )
+        return result.data or []
+    except Exception as e:
+        st.error(f"Could not load teacher accounts: {e}")
+        return []
+
+
+def create_or_update_teacher(username, full_name, password):
+    hashed = hash_password(password)
+
+    existing = (
+        supabase.table("users")
+        .select("username")
+        .eq("username", username)
+        .execute()
+    )
+
+    if existing.data:
+        supabase.table("users").update({
+            "password": hashed,
+            "role": "teacher",
+            "student_name": full_name
+        }).eq("username", username).execute()
+    else:
+        supabase.table("users").insert({
+            "username": username,
+            "password": hashed,
+            "role": "teacher",
+            "student_name": full_name
+        }).execute()
+
+
+def delete_teacher(username):
+    (
+        supabase.table("users")
+        .delete()
+        .eq("username", username)
+        .eq("role", "teacher")
+        .execute()
+    )
 
 
 def _credentials_csv(created_rows):
@@ -633,378 +716,1167 @@ def _credentials_csv(created_rows):
 def process_master_teacher_upload(uploaded_file):
     created = []
     errors = []
-    
-    # 1. Read the SINGLE sheet
+    warnings = []
+
+    # =========================================================
+    # 1. READ THE MASTER EXCEL WORKSHEET
+    # =========================================================
     try:
         df = pd.read_excel(uploaded_file)
     except Exception as e:
-        return {"created": [], "errors": [f"Could not read the Excel file. Error: {e}"]}
+        return {
+            "created": [],
+            "errors": [f"Could not read the Excel file: {e}"],
+            "warnings": []
+        }
 
-    # 2. Separate into Sections
+    # =========================================================
+    # 2. PARSE TEACHERS, CLASSES, SUBJECTS AND ROOMS
+    # =========================================================
     teacher_rows = []
     all_classes = []
     subjects_dict = {}
-    
+    rooms_dict = {}
+
     current_section = "TEACHERS"
 
-    for idx, row in df.iterrows():
-        col_a = str(row.get("Teacher ID", "")).strip()
-        col_b = str(row.get("Teacher Name", "")).strip()
-        col_c = str(row.get("Subject", "")).strip()
-        col_d = str(row.get("Periods/Week", "")).strip()
-        
-        # Check section markers
-        if col_a.upper() == "CLASSES:":
+    def clean_value(value):
+        if pd.isna(value):
+            return ""
+        return str(value).strip()
+
+    def normalise(value):
+        return clean_value(value).lower().replace(" ", "_")
+
+    def split_subjects(value):
+        value = clean_value(value)
+        if not value:
+            return []
+
+        return [
+            subject.strip()
+            for subject in value.replace(";", ",").split(",")
+            if subject.strip()
+        ]
+
+    for _, row in df.iterrows():
+
+        col_a = clean_value(row.get("Teacher ID", ""))
+        col_b = clean_value(row.get("Teacher Name", ""))
+        col_c = clean_value(row.get("Subject", ""))
+        col_d = clean_value(row.get("Periods/Week", ""))
+
+        marker = col_a.upper()
+
+        if marker == "TEACHERS:":
+            current_section = "TEACHERS"
+            continue
+
+        if marker == "CLASSES:":
             current_section = "CLASSES"
             continue
-        if col_a.upper() == "SUBJECTS:":
+
+        if marker == "SUBJECTS:":
             current_section = "SUBJECTS"
             continue
-        if col_a.upper() == "ROOMS:":
+
+        if marker == "ROOMS:":
             current_section = "ROOMS"
             continue
-            
+
+        # -----------------------------------------------------
+        # TEACHERS
+        # -----------------------------------------------------
         if current_section == "TEACHERS":
+
             if col_b and col_b.lower() != "nan":
-                teacher_rows.append(row)
-                
+
+                teacher_code = col_a.upper()
+
+                if not teacher_code or teacher_code.lower() == "nan":
+                    errors.append(
+                        f"Teacher {col_b} has no permanent Teacher ID."
+                    )
+                    continue
+
+                if teacher_code in {
+                    "TEACHER_ID",
+                    "TEACHER_CODE",
+                    "TEACHER ID"
+                }:
+                    continue
+
+                teacher_rows.append({
+                    "teacher_code": teacher_code,
+                    "full_name": col_b,
+                    "subjects_raw": col_c,
+                    "role_raw": clean_value(
+                        row.get("Role", "subject_teacher")
+                    ),
+                    "assigned_class": clean_value(
+                        row.get("Assigned Class", "")
+                    )
+                })
+
+        # -----------------------------------------------------
+        # CLASSES
+        # -----------------------------------------------------
         elif current_section == "CLASSES":
+
             if col_a and col_a.lower() != "nan":
-                all_classes.append(col_a)
-                
+
+                if col_a.upper() not in {
+                    "CLASS",
+                    "CLASS NAME",
+                    "CLASSES"
+                }:
+                    all_classes.append(col_a)
+
+        # -----------------------------------------------------
+        # SUBJECTS
+        # -----------------------------------------------------
         elif current_section == "SUBJECTS":
+
             if col_a and col_a.lower() != "nan":
+
+                if col_a.upper() in {
+                    "SUBJECT",
+                    "SUBJECT NAME",
+                    "SUBJECTS"
+                }:
+                    continue
+
                 try:
-                    periods = int(float(col_d)) if col_d and col_d.lower() != "nan" else 4
-                except:
+                    periods = (
+                        int(float(col_d))
+                        if col_d and col_d.lower() != "nan"
+                        else 4
+                    )
+                except Exception:
                     periods = 4
+
                 subjects_dict[col_a] = periods
-                
+
+        # -----------------------------------------------------
+        # ROOMS
+        # -----------------------------------------------------
         elif current_section == "ROOMS":
+
             if col_a and col_a.lower() != "nan":
+
+                if col_a.upper() in {
+                    "ROOM",
+                    "ROOM NAME",
+                    "ROOMS"
+                }:
+                    continue
+
                 room_name = col_a
+
                 try:
-                    capacity = int(float(col_b)) if col_b and col_b.lower() != "nan" else 1
-                except:
+                    capacity = (
+                        int(float(col_b))
+                        if col_b and col_b.lower() != "nan"
+                        else 1
+                    )
+                except Exception:
                     capacity = 1
-                mapped_subjects = col_c if col_c and col_c.lower() != "nan" else ""
-                
-                # Save to database
-                try:
-                    existing_room = supabase.table("tt_rooms").select("id").eq("room_name", room_name).execute()
-                    if existing_room.data:
-                        supabase.table("tt_rooms").update({
-                            "capacity": capacity,
-                            "mapped_subjects": mapped_subjects
-                        }).eq("id", existing_room.data[0]["id"]).execute()
-                    else:
-                        supabase.table("tt_rooms").insert({
-                            "room_name": room_name,
-                            "capacity": capacity,
-                            "mapped_subjects": mapped_subjects
-                        }).execute()
-                except Exception as e:
-                    errors.append(f"Room Error: {str(e)}")
-            if col_a and col_a.lower() != "nan":
-                # col_a is Subject Name, col_d is Periods per Week
-                try:
-                    periods = int(float(col_d)) if col_d and col_d.lower() != "nan" else 4
-                except:
-                    periods = 4
-                subjects_dict[col_a] = periods
 
+                mapped_subjects = (
+                    col_c if col_c and col_c.lower() != "nan" else ""
+                )
+
+                rooms_dict[room_name] = {
+                    "room_name": room_name,
+                    "capacity": capacity,
+                    "mapped_subjects": mapped_subjects
+                }
+
+    # =========================================================
+    # 3. VALIDATE THE UPLOAD
+    # =========================================================
     if not all_classes:
-        return {"created": [], "errors": ["No classes found. Ensure 'CLASSES:' is in the Teacher ID column."]}
-    def process_master_teacher_upload(uploaded_file):
-        created = []
-        errors = []
-    
-    # 1. Read the SINGLE sheet
-    try:
-        df = pd.read_excel(uploaded_file)
-    except Exception as e:
-        return {"created": [], "errors": [f"Could not read the Excel file. Error: {e}"]}
+        return {
+            "created": [],
+            "errors": [
+                "No classes found. Ensure CLASSES: is in the Teacher ID column."
+            ],
+            "warnings": []
+        }
 
-        # ============================================================
-    # THE CLEAN SLATE PROTOCOL (Auto-Delete Old Data)
-    # ============================================================
-    try:
-        # Delete old class-teacher assignments
-        supabase.table("tt_class_teacher").delete().neq("class_name", "IMPOSSIBLE_CLASS_NAME").execute()
-        
-        # Delete old subjects
-        supabase.table("tt_subjects").delete().neq("subject_name", "IMPOSSIBLE_SUBJECT_NAME").execute()
-        
-        # Delete old rooms
-        supabase.table("tt_rooms").delete().neq("room_name", "IMPOSSIBLE_ROOM_NAME").execute()
-        
-        # Delete old generated timetable grids
-        supabase.table("tt_generated").delete().neq("class_name", "IMPOSSIBLE_CLASS_NAME").execute()
-    except Exception as e:
-        errors.append(f"Cleanup Error: {str(e)}")
-    # ============================================================
+    if not teacher_rows:
+        return {
+            "created": [],
+            "errors": [
+                "No valid teacher rows were found in the TEACHERS section."
+            ],
+            "warnings": []
+        }
 
-    # 3. Create Classes in Timetable
-    for class_name in all_classes:
+    teacher_codes = [
+        teacher["teacher_code"]
+        for teacher in teacher_rows
+    ]
+
+    if len(teacher_codes) != len(set(teacher_codes)):
+        return {
+            "created": [],
+            "errors": [
+                "Duplicate Teacher IDs detected. Each teacher must have a unique ID."
+            ],
+            "warnings": []
+        }
+
+    # =========================================================
+    # 4. REGISTER SUBJECTS
+    # =========================================================
+    for subject, periods in subjects_dict.items():
+
         try:
-            existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).limit(1).execute()
-            if not existing.data:
+            if periods <= 0:
+                warnings.append(
+                    f"{subject} has invalid weekly periods ({periods})."
+                )
+                continue
+
+            _ensure_subject_exists(subject, periods)
+
+        except Exception as e:
+            errors.append(
+                f"Subject registration error for {subject}: {e}"
+            )
+
+    # =========================================================
+    # 5. REGISTER ROOMS WITHOUT DELETING EXISTING ROOMS
+    # =========================================================
+    for room_name, room_data in rooms_dict.items():
+
+        try:
+            existing_room = (
+                supabase.table("tt_rooms")
+                .select("id")
+                .eq("room_name", room_name)
+                .limit(1)
+                .execute()
+            )
+
+            if existing_room.data:
+
+                room_id = existing_room.data[0]["id"]
+
+                supabase.table("tt_rooms").update({
+                    "capacity": room_data["capacity"],
+                    "mapped_subjects": room_data["mapped_subjects"]
+                }).eq("id", room_id).execute()
+
+            else:
+
+                supabase.table("tt_rooms").insert({
+                    "room_name": room_data["room_name"],
+                    "capacity": room_data["capacity"],
+                    "mapped_subjects": room_data["mapped_subjects"]
+                }).execute()
+
+        except Exception as e:
+            errors.append(
+                f"Room registration error for {room_name}: {e}"
+            )
+
+    # =========================================================
+    # 6. REGISTER CLASSES WITHOUT CLEARING ASSIGNMENTS
+    # =========================================================
+    for class_name in all_classes:
+
+        try:
+            existing_class = (
+                supabase.table("tt_class_teacher")
+                .select("id")
+                .eq("class_name", class_name)
+                .limit(1)
+                .execute()
+            )
+
+            if not existing_class.data:
+
                 supabase.table("tt_class_teacher").insert({
                     "class_name": class_name,
                     "subject_name": "FREE",
                     "teacher_id": None,
                     "periods_per_week": 0
                 }).execute()
-        except Exception:
-            pass
 
-    # 4. Create Subjects in Timetable
-    for subject, periods in subjects_dict.items():
-        _ensure_subject_exists(subject, periods)
+        except Exception as e:
+            errors.append(
+                f"Class registration error for {class_name}: {e}"
+            )
 
-    # 5. Process Teachers and create accounts
+    # =========================================================
+    # 7. LOAD EXISTING TEACHER PROFILES
+    # =========================================================
     try:
-        existing_users = supabase.table("users").select("username").execute().data or []
-        taken_usernames = {r["username"] for r in existing_users}
-    except Exception:
-        taken_usernames = set()
+        existing_profiles = (
+            supabase.table("tt_teachers")
+            .select("*")
+            .execute()
+        ).data or []
 
+    except Exception as e:
+     return {
+        "created": created,
+        "skipped": skipped,
+        "errors": errors
+    }
+
+    profiles_by_code = {}
+
+    for profile in existing_profiles:
+
+        code = clean_value(
+            profile.get("teacher_code", "")
+        ).upper()
+
+        if code:
+            profiles_by_code[code] = profile
+
+    # =========================================================
+    # 8. LOAD EXISTING USER ACCOUNTS
+    # =========================================================
+    try:
+        existing_users = (
+            supabase.table("users")
+            .select("*")
+            .execute()
+        ).data or []
+
+    except Exception as e:
+        return {
+            "created": created,
+            "errors": errors + [
+                f"Could not load user accounts: {e}"
+            ],
+            "warnings": warnings
+        }
+
+    users_by_code = {}
+
+    for user in existing_users:
+
+        code = clean_value(
+            user.get("teacher_code", "")
+        ).upper()
+
+        username = clean_value(
+            user.get("username", "")
+        ).upper()
+
+        if code:
+            users_by_code[code] = user
+
+        elif username.startswith("TCH") and user.get("role") == "teacher":
+            users_by_code[username] = user
+
+    # =========================================================
+    # 9. SYNCHRONISE TEACHER PROFILES AND ACCOUNTS
+    # =========================================================
     teachers_by_subject = {}
-    
-    for row in teacher_rows:
+
+    for teacher in teacher_rows:
+
+        teacher_code = teacher["teacher_code"]
+        full_name = teacher["full_name"]
+        subjects_raw = teacher["subjects_raw"]
+        role_raw = normalise(teacher["role_raw"])
+        assigned_class = teacher["assigned_class"]
+
+        if role_raw not in {
+            "class_teacher",
+            "subject_teacher"
+        }:
+            role_raw = "subject_teacher"
+
+        if assigned_class.lower() in {
+            "nan",
+            "none",
+            "n/a",
+            ""
+        }:
+            assigned_class = None
+
+        # -----------------------------------------------------
+        # 9A. UPDATE OR CREATE TEACHER PROFILE
+        # -----------------------------------------------------
         try:
-            teacher_id = str(row.get("Teacher ID", "")).strip()
-            full_name = str(row.get("Teacher Name", "")).strip()
-            subjects_raw = str(row.get("Subject", "")).strip()
-            
-            # --- NEW: read Role and Assigned Class ---
-            role_raw = str(row.get("Role", "subject_teacher")).strip().lower()
-            assigned_class = str(row.get("Assigned Class", "")).strip()
-            
-            # Normalize role: only class_teacher or subject_teacher allowed
-            if role_raw not in ["class_teacher", "subject_teacher"]:
-                role_raw = "subject_teacher"
-            
-            # If Assigned Class is "nan" or empty, set to None
-            if assigned_class.lower() in ["nan", "none", "n/a", ""]:
-                assigned_class = None
-            
-            if not full_name or full_name.lower() == "nan":
-                continue
-                
-            username = teacher_id if teacher_id and teacher_id.lower() != "nan" else _generate_username(full_name, taken_usernames)
-            password = _generate_password()
-            hashed_pw = hash_password(password)
-            
-            # Save to users table
-            supabase.table("users").upsert({
-                "username": username,
-                "password": hashed_pw,
-                "role": "teacher",
-                "student_name": full_name,
-                "teacher_type": role_raw,
-                "assigned_class": assigned_class if role_raw == "class_teacher" else None
-            }, on_conflict="username").execute()
-            
-            # Save to tt_teachers table
-            existing_tt = supabase.table("tt_teachers").select("id").eq("full_name", full_name).execute()
-            
-            if existing_tt.data:
-                teacher_tt_id = existing_tt.data[0]["id"]
+
+            if teacher_code in profiles_by_code:
+
+                profile = profiles_by_code[teacher_code]
+                teacher_tt_id = profile["id"]
+
                 supabase.table("tt_teachers").update({
+                    "full_name": full_name,
                     "subjects_taught": subjects_raw,
                     "max_periods_per_day": 6
                 }).eq("id", teacher_tt_id).execute()
+
             else:
-                tt_res = supabase.table("tt_teachers").insert({
+
+                new_profile = supabase.table("tt_teachers").insert({
+                    "teacher_code": teacher_code,
                     "full_name": full_name,
                     "subjects_taught": subjects_raw,
                     "max_periods_per_day": 6
                 }).execute()
-                teacher_tt_id = tt_res.data[0]["id"] if tt_res.data else None
-            
-            # Split subjects by comma and add to dictionary
-            for subj in subjects_raw.split(","):
-                subj = subj.strip()
-                if subj:
-                    if subj not in teachers_by_subject:
-                        teachers_by_subject[subj] = []
-                    teachers_by_subject[subj].append({"id": teacher_tt_id, "name": full_name})
-            
-            created.append({
-                "Name": full_name,
-                "Username": username,
-                "Password": password,
-                "Role": "Teacher"
-            })
-            
+
+                if not new_profile.data:
+                    errors.append(
+                        f"Profile creation failed for {teacher_code}."
+                    )
+                    continue
+
+                teacher_tt_id = new_profile.data[0]["id"]
+
+                profiles_by_code[teacher_code] = {
+                    "id": teacher_tt_id,
+                    "teacher_code": teacher_code,
+                    "full_name": full_name,
+                    "subjects_taught": subjects_raw
+                }
+
         except Exception as e:
-            errors.append(f"Teacher Row Error: {str(e)}")
-            
-    # 6. CLEANUP FREE PLACEHOLDERS
-    for class_name in all_classes:
+            errors.append(
+                f"Profile sync error for {teacher_code}: {e}"
+            )
+            continue
+
+        # -----------------------------------------------------
+        # 9B. UPDATE EXISTING ACCOUNT OR CREATE NEW ACCOUNT
+        # -----------------------------------------------------
         try:
-            supabase.table("tt_class_teacher").delete().eq("class_name", class_name).eq("subject_name", "FREE").execute()
-        except Exception:
-            pass
 
-            # 7. THE SMART DISTRIBUTOR (One Teacher per Subject per Class)
-    # We will keep track of who is teaching what to which class.
-    class_subject_teacher_lock = {}
+            if teacher_code in users_by_code:
 
-    for class_name in all_classes:
-        for subject, teacher_list in teachers_by_subject.items():
-            if not teacher_list:
-                continue
-            
-            periods_for_subject = subjects_dict.get(subject, 4)
-            
-            # Check if we already locked a teacher for this class and subject
-            lock_key = (class_name, subject)
-            if lock_key in class_subject_teacher_lock:
-                teacher_assigned = class_subject_teacher_lock[lock_key]
+                # EXISTING ACCOUNT:
+                # Keep account ID, username and password unchanged.
+                existing_user = users_by_code[teacher_code]
+
+                supabase.table("users").update({
+                    "teacher_code": teacher_code,
+                    "student_name": full_name,
+                    "role": "teacher"
+                }).eq("id", existing_user["id"]).execute()
+
             else:
-                # Find a teacher with capacity
-                teacher_assigned = None
-                for t in teacher_list:
-                    existing_assignments = supabase.table("tt_class_teacher").select("id").eq("teacher_id", t["id"]).execute().data or []
-                    if len(existing_assignments) < 6:
-                        teacher_assigned = t
-                        break
-                
-                if not teacher_assigned:
-                    continue # Skip if all teachers are full
-                
-                # LOCK IT IN
-                class_subject_teacher_lock[lock_key] = teacher_assigned
 
-            existing = supabase.table("tt_class_teacher").select("id").eq("class_name", class_name).eq("subject_name", subject).execute()
-            
-            if existing.data:
-                supabase.table("tt_class_teacher").update({
-                    "teacher_id": teacher_assigned["id"],
-                    "periods_per_week": periods_for_subject
-                }).eq("id", existing.data[0]["id"]).execute()
-            else:
+                username = teacher_code
+                password = _generate_password()
+                hashed_pw = hash_password(password)
+
+                # Do not overwrite a different account using this username.
+                username_conflict = any(
+                    clean_value(user.get("username", "")).lower()
+                    == username.lower()
+                    for user in existing_users
+                )
+
+                if username_conflict:
+                    errors.append(
+                        f"Username conflict: {username} is already used "
+                        f"by another account."
+                    )
+                    continue
+
+                new_user = supabase.table("users").insert({
+                    "username": username,
+                    "password": hashed_pw,
+                    "role": "teacher",
+                    "student_name": full_name,
+                    "teacher_code": teacher_code
+                }).execute()
+
+                if not new_user.data:
+                    errors.append(
+                        f"Account creation failed for {teacher_code}."
+                    )
+                    continue
+
+                created.append({
+                    "name": full_name,
+                    "username": username,
+                    "password": password,
+                    "role": "teacher"
+                })
+
+                users_by_code[teacher_code] = new_user.data[0]
+                existing_users.append(new_user.data[0])
+
+        except Exception as e:
+            errors.append(
+                f"Account sync error for {teacher_code}: {e}"
+            )
+            continue
+
+        # -----------------------------------------------------
+        # 9C. BUILD SUBJECT-QUALIFIED TEACHER LIST
+        # -----------------------------------------------------
+        for subject in split_subjects(subjects_raw):
+
+            subject_key = subject.strip()
+
+            if subject_key not in teachers_by_subject:
+                teachers_by_subject[subject_key] = []
+
+            teachers_by_subject[subject_key].append({
+                "id": teacher_tt_id,
+                "teacher_code": teacher_code,
+                "name": full_name,
+                "role": role_raw,
+                "assigned_class": assigned_class
+            })
+
+        # -----------------------------------------------------
+        # 9D. REPORT CLASS-TEACHER DATA THAT NEEDS A SCHEMA FIELD
+        # -----------------------------------------------------
+        if role_raw == "class_teacher" and assigned_class:
+
+            warnings.append(
+                f"{full_name} ({teacher_code}) is marked as class teacher "
+                f"for {assigned_class}. Your current database does not have "
+                f"a dedicated class-teacher responsibility column. "
+                f"This designation is not yet permanently stored."
+            )
+
+    # =========================================================
+    # 10. SMART DISTRIBUTOR
+    #     KEEP EXISTING ASSIGNMENTS; ADD ONLY MISSING PAIRS
+    # =========================================================
+    try:
+
+        existing_assignments = (
+            supabase.table("tt_class_teacher")
+            .select("*")
+            .execute()
+        ).data or []
+
+        existing_pairs = set()
+        teacher_assignment_load = {}
+
+        for assignment in existing_assignments:
+
+            class_name = clean_value(
+                assignment.get("class_name", "")
+            ).lower()
+
+            subject_name = clean_value(
+                assignment.get("subject_name", "")
+            ).lower()
+
+            teacher_id = assignment.get("teacher_id")
+
+            if subject_name != "free":
+                existing_pairs.add(
+                    (class_name, subject_name)
+                )
+
+            if teacher_id is not None and subject_name != "free":
+
+                teacher_assignment_load[teacher_id] = (
+                    teacher_assignment_load.get(teacher_id, 0) + 1
+                )
+
+        # Original distributor behaviour retained:
+        # maximum of 6 assignment rows per teacher.
+        MAX_ASSIGNMENTS_PER_TEACHER = 6
+
+        for class_name in all_classes:
+
+            for subject_name, candidates in teachers_by_subject.items():
+
+                pair = (
+                    class_name.lower(),
+                    subject_name.lower()
+                )
+
+                # Preserve existing assignment.
+                if pair in existing_pairs:
+                    continue
+
+                if not candidates:
+                    warnings.append(
+                        f"No qualified teacher found for {subject_name} "
+                        f"in {class_name}."
+                    )
+                    continue
+
+                eligible_candidates = []
+
+                for candidate in candidates:
+
+                    current_load = teacher_assignment_load.get(
+                        candidate["id"], 0
+                    )
+
+                    if current_load < MAX_ASSIGNMENTS_PER_TEACHER:
+                        eligible_candidates.append(candidate)
+
+                if not eligible_candidates:
+
+                    warnings.append(
+                        f"No available teacher under the 6-assignment "
+                        f"limit for {subject_name} in {class_name}."
+                    )
+                    continue
+
+                # Select lowest-load teacher.
+                eligible_candidates.sort(
+                    key=lambda candidate: (
+                        teacher_assignment_load.get(
+                            candidate["id"], 0
+                        ),
+                        candidate["teacher_code"]
+                    )
+                )
+
+                selected_teacher = eligible_candidates[0]
+
+                periods = subjects_dict.get(subject_name, 0)
+
+                if periods <= 0:
+
+                    # Case-insensitive lookup for subject periods.
+                    for configured_subject, configured_periods in (
+                        subjects_dict.items()
+                    ):
+                        if configured_subject.lower() == subject_name.lower():
+                            periods = configured_periods
+                            break
+
+                if periods <= 0:
+                    warnings.append(
+                        f"Weekly periods not configured for {subject_name}."
+                    )
+                    continue
+
                 supabase.table("tt_class_teacher").insert({
                     "class_name": class_name,
-                    "subject_name": subject,
-                    "teacher_id": teacher_assigned["id"],
-                    "periods_per_week": periods_for_subject
+                    "subject_name": subject_name,
+                    "teacher_id": selected_teacher["id"],
+                    "periods_per_week": periods
                 }).execute()
-    return {"created": created, "errors": errors}
+
+                existing_pairs.add(pair)
+
+                teacher_assignment_load[selected_teacher["id"]] = (
+                    teacher_assignment_load.get(
+                        selected_teacher["id"], 0
+                    ) + 1
+                )
+
+    except Exception as e:
+        errors.append(
+            f"Smart distributor error: {e}"
+        )
+
+    # =========================================================
+    # 11. REMOVE ONLY OLD FREE PLACEHOLDERS
+    #     DO NOT DELETE REAL SUBJECT ASSIGNMENTS
+    # =========================================================
+    for class_name in all_classes:
+
+        try:
+
+            supabase.table("tt_class_teacher").delete().eq(
+                "class_name", class_name
+            ).eq(
+                "subject_name", "FREE"
+            ).execute()
+
+        except Exception as e:
+            warnings.append(
+                f"Could not remove FREE placeholder for "
+                f"{class_name}: {e}"
+            )
+
+    # =========================================================
+    # 12. REPORT TEACHERS OMITTED FROM THIS UPLOAD
+    #     DO NOT DELETE THEIR PROFILES OR ACCOUNTS
+    # =========================================================
+    uploaded_codes = set(teacher_codes)
+
+    for existing_code in profiles_by_code:
+
+        if existing_code not in uploaded_codes:
+
+            warnings.append(
+                f"Teacher {existing_code} is absent from this upload. "
+                f"Their profile and account were preserved."
+            )
+
+    # =========================================================
+    # 13. RETURN RESULTS FOR YOUR EXISTING STREAMLIT UI
+    # =========================================================
+    return {
+        "created": created,
+        "errors": errors,
+        "warnings": warnings
+    }
 
 def process_master_student_upload(df):
     created = []
     errors = []
-    
-    try:
-        existing = supabase.table("users").select("username").execute().data or []
-        taken_usernames = {r["username"] for r in existing}
-    except Exception:
-        taken_usernames = set()
+    skipped = []
+    processed_admissions = set()
+    # ---------------------------------------------------------
+    # 1. NORMALIZE EXCEL HEADINGS
+    # This accepts headings with extra spaces or punctuation.
+    # ---------------------------------------------------------
+    import re
 
-    for idx, row in df.iterrows():
+    def normalize_header(value):
+        return re.sub(r"[^a-z0-9]", "", str(value).lower())
+
+    column_map = {
+        normalize_header(col): col
+        for col in df.columns
+    }
+
+    required_columns = {
+        "admissionno": "Admission No",
+        "studentname": "Student Name",
+        "classstream": "Class/Stream",
+        "parentname": "Parent Name",
+        "parentphone": "Parent Phone",
+        "parentemail": "Parent Email"
+    }
+
+    missing_columns = [
+        label
+        for key, label in required_columns.items()
+        if key not in column_map
+    ]
+
+    if missing_columns:
+        return {
+            "created": [],
+            "errors": [
+                "Missing Excel columns: " + ", ".join(missing_columns)
+            ]
+        }
+
+    # ---------------------------------------------------------
+    # 2. SAFE VALUE CLEANING
+    # ---------------------------------------------------------
+    def clean_value(value):
+        if value is None or pd.isna(value):
+            return ""
+
+        value = str(value).strip()
+
+        if value.lower() in ("nan", "none", "null"):
+            return ""
+
+        # Remove .0 accidentally added to numeric Excel IDs.
+        if value.endswith(".0") and value[:-2].isdigit():
+            value = value[:-2]
+
+        return value
+
+    def clean_phone(value):
+        phone = clean_value(value)
+        phone = re.sub(r"[\s\-+]", "", phone)
+
+        # Restore a missing leading zero if Excel stored
+        # a Kenyan mobile number as a 9-digit number.
+        if len(phone) == 9 and phone.isdigit():
+            phone = "0" + phone
+
+        return phone
+
+    # ---------------------------------------------------------
+    # 3. LOAD EXISTING ACCOUNTS
+    # Never assume the table is empty if a query fails.
+    # ---------------------------------------------------------
+    try:
+        existing_users = (
+            supabase.table("users")
+            .select("username,role")
+            .execute()
+            .data or []
+        )
+
+        user_map = {
+            str(user["username"]).strip().casefold(): user.get("role")
+            for user in existing_users
+            if user.get("username")
+        }
+
+    except Exception as e:
+        return {
+            "created": [],
+            "errors": [
+                "Could not verify existing user accounts. "
+                "No accounts were changed. Error: " + str(e)
+            ]
+        }
+            # ---------------------------------------------------------
+    # SAFE ACCOUNT CREATION
+    # Preserve existing accounts and handle duplicate inserts.
+    # ---------------------------------------------------------
+    def ensure_account(username, role, display_name):
+
+        username = str(username).strip()
+        username_key = username.casefold()
+
+        # Check accounts already loaded into memory.
+        existing_role = user_map.get(username_key)
+
+        if existing_role is not None:
+            if existing_role != role:
+                raise Exception(
+                    f"Username {username} already belongs to "
+                    f"another role ({existing_role})."
+                )
+
+            skipped.append(
+                f"{role.title()} account {username} already existed."
+            )
+            return False
+
+        # Check the database again before attempting insertion.
+        existing = (
+            supabase.table("users")
+            .select("username,role")
+            .eq("username", username)
+            .limit(1)
+            .execute()
+            .data or []
+        )
+
+        if existing:
+            existing_role = existing[0].get("role")
+            user_map[username_key] = existing_role
+
+            if existing_role != role:
+                raise Exception(
+                    f"Username {username} already belongs to "
+                    f"another role ({existing_role})."
+                )
+
+            skipped.append(
+                f"{role.title()} account {username} already existed."
+            )
+            return False
+
+        # Only create a genuinely new account.
+        password = _generate_password()
+
         try:
-            adm_no = str(row.get("Admission No", "")).strip()
-            student_name = str(row.get("Student Name", "")).strip()
-            stream = str(row.get("Class/Stream", "")).strip()
-            parent_name = str(row.get("Parent Name", "")).strip()
-            parent_phone = str(row.get("Parent Phone", "")).strip()
-            
-            if not student_name or student_name.lower() == "nan":
+            supabase.table("users").insert({
+                "username": username,
+                "password": hash_password(password),
+                "role": role,
+                "student_name": display_name
+            }).execute()
+
+        except Exception as insert_error:
+
+            # A duplicate may have been created between the
+            # database check and the insert. Verify before failing.
+            try:
+                existing = (
+                    supabase.table("users")
+                    .select("username,role")
+                    .eq("username", username)
+                    .limit(1)
+                    .execute()
+                    .data or []
+                )
+            except Exception:
+                raise insert_error
+
+            if existing and existing[0].get("role") == role:
+                user_map[username_key] = role
+
+                skipped.append(
+                    f"{role.title()} account {username} "
+                    "already existed and was preserved."
+                )
+                return False
+
+            raise insert_error
+
+        user_map[username_key] = role
+
+        created.append({
+            "Name": display_name,
+            "Username": username,
+            "Password": password,
+            "Role": role.title()
+        })
+
+        return True
+
+    # ---------------------------------------------------------
+    # 4. PROCESS EACH STUDENT
+    # ---------------------------------------------------------
+    for idx, row in df.iterrows():
+
+        try:
+            admission_no = clean_value(
+                row[column_map["admissionno"]]
+            )
+
+            student_name = clean_value(
+                row[column_map["studentname"]]
+            )
+
+            class_name = clean_value(
+                row[column_map["classstream"]]
+            )
+
+            parent_name = clean_value(
+                row[column_map["parentname"]]
+            )
+
+            parent_phone = clean_phone(
+                row[column_map["parentphone"]]
+            )
+
+            parent_email = clean_value(
+                row[column_map["parentemail"]]
+            ).lower()
+
+            class_name = " ".join(class_name.split()).title()
+
+            # Admission number is essential for reliable identity.
+            if not admission_no:
+                errors.append(
+                    f"Row {idx + 2}: Admission No is missing."
+                )
                 continue
-                
-            student_username = adm_no if adm_no and adm_no.lower() != "nan" else _generate_username(student_name, taken_usernames)
-            student_password = _generate_password()
-            
-            supabase.table("users").upsert({
-                "username": student_username,
-                "password": hash_password(student_password),
-                "role": "student",
-                "student_name": student_name
-            }, on_conflict="username").execute()
-            
-            supabase.table("students").upsert({
-                "username": student_username,
-                "student_full_name": student_name,
-                "class_name": stream,   # <-- ADD THIS
-                "created_at": datetime.now().isoformat()
-            }, on_conflict="username").execute()
-            
-            created.append({
-                "Name": student_name,
-                "Username": student_username,
-                "Password": student_password,
-                "Role": "Student"
-            })
-            
-            if parent_name and parent_name.lower() != "nan":
-                parent_username = parent_phone if parent_phone and parent_phone.lower() != "nan" else _generate_username(parent_name, taken_usernames)
-                parent_password = _generate_password()
-                
-                supabase.table("users").upsert({
-                    "username": parent_username,
-                    "password": hash_password(parent_password),
-                    "role": "parent",
-                    "student_name": student_name
-                }, on_conflict="username").execute()
-                
-                supabase.table("parents").upsert({
-                    "username": parent_username,
-                    "parent_name": parent_name,
-                    "child_names": student_name,
-                    "created_at": datetime.now().isoformat()
-                }, on_conflict="username").execute()
-                
-                created.append({
-                    "Name": parent_name,
-                    "Username": parent_username,
-                    "Password": parent_password,
-                    "Role": "Parent"
-                })
-                
+
+            if not student_name:
+                errors.append(
+                    f"Row {idx + 2}: Student Name is missing."
+                )
+                continue
+
+            if not class_name:
+                errors.append(
+                    f"Row {idx + 2}: Class/Stream is missing."
+                )
+                continue
+
+                       # -------------------------------------------------
+            # 5. CREATE STUDENT ACCOUNT ONLY IF NEW
+            # -------------------------------------------------
+
+            student_username = admission_no
+
+            # Avoid processing duplicate student rows in one file.
+            student_key = student_username.casefold()
+
+            if student_key in processed_admissions:
+                skipped.append(
+                    f"Row {idx + 2}: Duplicate student "
+                    f"{student_username} in uploaded Excel."
+                )
+                continue
+
+            processed_admissions.add(student_key)
+
+            ensure_account(
+                username=student_username,
+                role="student",
+                display_name=student_name
+            )
+            # -------------------------------------------------
+            # 6. CREATE OR UPDATE CENTRAL STUDENT REGISTRY
+            # -------------------------------------------------
+            student_record = (
+                supabase.table("students")
+                .select("id")
+                .eq("username", student_username)
+                .limit(1)
+                .execute()
+                .data or []
+            )
+
+            if student_record:
+                student_id = student_record[0]["id"]
+
+                supabase.table("students").update({
+                    "student_full_name": student_name,
+                    "class_name": class_name
+                }).eq(
+                    "id", student_id
+                ).execute()
+
+            else:
+                inserted_student = (
+                    supabase.table("students")
+                    .insert({
+                        "username": student_username,
+                        "student_full_name": student_name,
+                        "class_name": class_name,
+                        "created_at": datetime.now().isoformat()
+                    })
+                    .execute()
+                    .data or []
+                )
+
+                if not inserted_student:
+                    raise Exception(
+                        "Student registry record could not be created."
+                    )
+
+                student_id = inserted_student[0]["id"]
+
+            # -------------------------------------------------
+            # 7. PROCESS PARENT/GUARDIAN
+            # -------------------------------------------------
+            if parent_name:
+
+                # Phone is the preferred parent username.
+                # Email is the fallback stable identifier.
+                parent_username = (
+                    parent_phone
+                    if parent_phone
+                    else parent_email
+                )
+
+                if not parent_username:
+                    errors.append(
+                        f"Row {idx + 2}: {student_name} was registered, "
+                        "but the parent has neither a phone number "
+                        "nor an email. Parent account was not created."
+                    )
+                    continue
+
+                ensure_account(
+                    username=parent_username,
+                    role="parent",
+                    display_name=parent_name
+                )
+
+                            # -------------------------------------------------
+            # 7. PROCESS PARENT/GUARDIAN
+            # -------------------------------------------------
+            if parent_name:
+
+                # Phone is the preferred parent username.
+                # Email is the fallback stable identifier.
+                parent_username = (
+                    parent_phone
+                    if parent_phone
+                    else parent_email
+                )
+
+                if not parent_username:
+                    errors.append(
+                        f"Row {idx + 2}: {student_name} was registered, "
+                        "but the parent has neither a phone number "
+                        "nor an email. Parent account was not created."
+                    )
+                    continue
+
+                ensure_account(
+                    username=parent_username,
+                    role="parent",
+                    display_name=parent_name
+                )
+
+                # Continue to section 8:
+                # CREATE OR UPDATE PARENT PROFILE
+
+                # ---------------------------------------------
+                # 8. CREATE OR UPDATE PARENT PROFILE
+                # ---------------------------------------------
+                parent_record = (
+                    supabase.table("parents")
+                    .select("id,child_names")
+                    .eq("username", parent_username)
+                    .limit(1)
+                    .execute()
+                    .data or []
+                )
+
+                if parent_record:
+
+                    parent_id = parent_record[0]["id"]
+
+                    old_children = clean_value(
+                        parent_record[0].get("child_names")
+                    )
+
+                    child_list = [
+                        name.strip()
+                        for name in old_children.split(",")
+                        if name.strip()
+                    ]
+
+                    if student_name not in child_list:
+                        child_list.append(student_name)
+
+                    supabase.table("parents").update({
+                        "child_names": ", ".join(child_list)
+                    }).eq(
+                        "id", parent_id
+                    ).execute()
+
+                else:
+
+                    inserted_parent = (
+                        supabase.table("parents")
+                        .insert({
+                            "username": parent_username,
+                            "parent_name": parent_name,
+                            "parent_phone": parent_phone or None,
+                            "parent_email": parent_email or None,
+                            "child_names": student_name,
+                            "created_at": datetime.now().isoformat()
+                        })
+                        .execute()
+                        .data or []
+                    )
+
+                    if not inserted_parent:
+                        raise Exception(
+                            "Parent profile could not be created."
+                        )
+
+                    parent_id = inserted_parent[0]["id"]
+
+                                # ---------------------------------------------
+                # 9. LINK PARENT TO STUDENT USING SECURE CLIENT
+                # ---------------------------------------------
+                marks_client = get_school_privileged_client()
+
+                existing_link = (
+                    marks_client.table("student_parent_links")
+                    .select("id")
+                    .eq("student_id", student_id)
+                    .eq("parent_id", parent_id)
+                    .limit(1)
+                    .execute()
+                    .data or []
+                )
+
+                if not existing_link:
+                    marks_client.table("student_parent_links").insert({
+                        "student_id": student_id,
+                        "parent_id": parent_id,
+                        "relationship": "Parent/Guardian",
+                        "is_primary": True
+                    }).execute()
         except Exception as e:
-            errors.append(f"Row {idx+2}: {str(e)}")
-            
-    return {"created": created, "errors": errors}
+            errors.append(
+                f"Row {idx + 2}: {str(e)}"
+            )
 
-def generate_credentials_excel(created_list):
-    if not created_list:
-        return b""
-    df = pd.DataFrame(created_list)
-    buffer = io.BytesIO()
-    with pd.ExcelWriter(buffer, engine='xlsxwriter') as writer:
-        df.to_excel(writer, index=False, sheet_name='Credentials')
-    return buffer.getvalue()
-def create_or_update_teacher(username, full_name, password):
-    hashed = hash_password(password)
-    existing = supabase.table("users").select("username").eq("username", username).execute()
-    if existing.data:
-        supabase.table("users").update({
-            "password": hashed, "role": "teacher",
-            "student_name": full_name
-        }).eq("username", username).execute()
-    else:
-        supabase.table("users").insert({
-            "username": username, "password": hashed,
-            "role": "teacher", "student_name": full_name
-        }).execute()
-
-
-def get_teachers():
-    try:
-        result = supabase.table("users").select("username,student_name").eq("role", "teacher").order("username").execute()
-        return result.data or []
-    except Exception:
-        return []
-
-
-def delete_teacher(username):
-    try:
-        supabase.table("users").delete().eq("username", username).eq("role", "teacher").execute()
-    except Exception:
-        pass
+    return {
+        "created": created,
+        "errors": errors
+    }
 
 
 # ============================================================
@@ -4153,6 +5025,59 @@ for key, value in defaults.items():
 if not st.session_state.get("_settings_loaded"):
     load_school_settings()
     st.session_state["_settings_loaded"] = True
+    
+# ============================================================
+# SECURE PER-SCHOOL PRIVILEGED CLIENT
+# ============================================================
+
+def encrypt_school_service_key(service_role_key):
+    from cryptography.fernet import Fernet
+
+    secret = st.secrets.get("SCHOOL_KEYS_ENCRYPTION_SECRET", "")
+
+    if not secret:
+        raise RuntimeError("Encryption secret is missing from Streamlit Secrets.")
+
+    return Fernet(secret.encode()).encrypt(
+        service_role_key.strip().encode()
+    ).decode()
+
+
+def decrypt_school_service_key(encrypted_key):
+    from cryptography.fernet import Fernet
+
+    secret = st.secrets.get("SCHOOL_KEYS_ENCRYPTION_SECRET", "")
+
+    if not secret:
+        raise RuntimeError("Encryption secret is missing from Streamlit Secrets.")
+
+    return Fernet(secret.encode()).decrypt(
+        encrypted_key.encode()
+    ).decode()
+
+
+def get_school_privileged_client():
+    school = st.session_state.get("school")
+
+    if not school:
+        raise RuntimeError("No school is selected.")
+
+    encrypted_key = school.get("encrypted_service_role_key")
+
+    if not encrypted_key:
+        raise RuntimeError(
+            "This school has not configured its secure database key."
+        )
+
+    service_role_key = decrypt_school_service_key(encrypted_key)
+
+    from supabase import create_client
+
+    return create_client(
+        school["supabase_url"],
+        service_role_key
+    )
+
 
 # ============================================================
 # LOGIN SCREEN
@@ -4262,11 +5187,12 @@ def login_screen():
                         # Temporary fallback since DB hash is currently None
                         if verify_password(password.strip(), db_hash or ""):                            
                             # Map to old format so the app doesn't break
-                            user = {
+                            uuser = {
                                 "username": user_record["username"],
-                                "role": user_record.get("role", "admin"), 
+                                "role": user_record.get("role", "admin"),
                                 "student_name": "ERP Test Admin",
-                                "password": db_hash or ""
+                                "password": db_hash or "",
+                                "must_change_password": user_record.get("must_change_password", False),
                             }
                         else:
                             st.error("❌ Invalid password.")
@@ -4301,6 +5227,9 @@ def login_screen():
                 st.session_state.user_role = user["role"]
                 st.session_state.username = user["username"]
                 st.session_state.student_name = user.get("student_name", "")
+                st.session_state.must_change_password = user.get(
+                    "must_change_password", False
+                )
                 
                                                                                 # --- AUTO-LOAD SAVED DATA FROM SUPABASE ---
                 if user["role"] not in ["student", "parent"] and st.session_state.get("data") is None:
@@ -4324,8 +5253,162 @@ def login_screen():
     st.stop()
 
 
+
 if not st.session_state.logged_in:
     login_screen()
+    # ============================================================
+# FORCE PASSWORD CHANGE FOR RESET ACCOUNTS
+# ============================================================
+
+if st.session_state.get("must_change_password", False):
+
+    st.title("🔐 Change Temporary Password")
+
+    st.warning(
+        "Your account has a temporary password. "
+        "You must create a new password before continuing."
+    )
+
+    with st.form("forced_password_change_form"):
+
+        new_password = st.text_input(
+            "New Password",
+            type="password"
+        )
+
+        confirm_password = st.text_input(
+            "Confirm New Password",
+            type="password"
+        )
+
+        submit_password = st.form_submit_button(
+            "Update Password",
+            type="primary"
+        )
+
+    if submit_password:
+
+        if not new_password or not confirm_password:
+            st.error("Please fill in both password fields.")
+
+        elif new_password != confirm_password:
+            st.error("The passwords do not match.")
+
+        elif len(new_password) < 8:
+            st.error("Password must contain at least 8 characters.")
+
+        else:
+            try:
+                school_client = get_school_privileged_client()
+
+                school_client.table("users").update({
+                    "password": hash_password(new_password),
+                    "must_change_password": False
+                }).eq(
+                    "username",
+                    st.session_state.username
+                ).execute()
+
+                st.session_state.must_change_password = False
+
+                st.success(
+                    "Password changed successfully. "
+                    "You can now access SAM."
+                )
+
+                st.rerun()
+
+            except Exception as e:
+                st.error(f"Password update failed: {e}")
+
+    st.stop()
+
+
+# ============================================================
+# SECURE SCHOOL KEY REGISTRATION - TEMPORARY SETUP
+# ============================================================
+
+if st.session_state.get("user_role") in ["admin", "principal"]:
+
+    with st.sidebar.expander("🔐 Secure Database Setup"):
+
+        st.caption(
+            "Register this school's privileged database key securely."
+        )
+
+        with st.form("secure_school_key_registration"):
+
+            service_key_input = st.text_input(
+                "School service-role key",
+                type="password",
+                help="Paste the service-role key from this school's Supabase project."
+            )
+
+            confirm_registration = st.checkbox(
+                "I confirm this is the correct school's service-role key."
+            )
+
+            register_key = st.form_submit_button(
+                "Encrypt and Register Key"
+            )
+
+        if register_key:
+
+            if not service_key_input.strip():
+                st.error("Please enter the service-role key.")
+
+            elif not confirm_registration:
+                st.error("Please confirm the school's key.")
+
+            else:
+                try:
+                    school = st.session_state.get("school", {})
+
+                    school_id = school.get("school_id")
+
+                    if not school_id:
+                        raise RuntimeError("School ID is missing from session.")
+
+                    encrypted_key = encrypt_school_service_key(
+                        service_key_input
+                    )
+
+                    _ctl_url = st.secrets["CONTROL_URL"].rstrip("/")
+                    _ctl_admin_key = st.secrets["CONTROL_SERVICE_ROLE_KEY"]
+
+                    import requests as _rq
+
+                    _save_response = _rq.patch(
+                        f"{_ctl_url}/rest/v1/schools?school_id=eq.{school_id}",
+                        headers={
+                            "apikey": _ctl_admin_key,
+                            "Authorization": f"Bearer {_ctl_admin_key}",
+                            "Content-Type": "application/json",
+                            "Prefer": "return=minimal"
+                        },
+                        json={
+                            "encrypted_service_role_key": encrypted_key
+                        },
+                        timeout=15
+                    )
+
+                    if _save_response.status_code in [200, 204]:
+
+                        st.success(
+                            "Encrypted school key registered successfully."
+                        )
+
+                    else:
+                        st.error(
+                            f"Control Plane update failed "
+                            f"({_save_response.status_code}): "
+                            f"{_save_response.text}"
+                        )
+
+                except Exception as e:
+                    st.error(
+                        f"Secure key registration failed: {e}"
+                    )
 
 
 # ============================================================
@@ -5653,174 +6736,667 @@ elif page == "Student Records":
 # ACADEMIC RESULTS
 # ============================================================
 
+
+# ============================================================
+# ACADEMIC RESULTS
+# ============================================================
+
 elif page == "Academic Results":
+
     if st.session_state.data is None:
         st.warning("Please upload and load data first.")
         st.stop()
 
-    # Defaults (so variables always exist)
-    is_class_teacher = False
-    assigned_class = None
-    my_subjects = []
-
-    if st.session_state.user_role == "teacher":
-        try:
-            user_rec = supabase.table("users").select(
-                "teacher_type, assigned_class, student_name"
-            ).eq("username", st.session_state.username).execute().data
-            if user_rec:
-                is_class_teacher = user_rec[0].get("teacher_type") == "class_teacher"
-                assigned_class = user_rec[0].get("assigned_class")
-        except Exception:
-            pass
-
-        try:
-            tt_t = supabase.table("tt_teachers").select("subjects_taught").eq(
-                "full_name", st.session_state.get("student_name", "")
-            ).execute().data
-            if tt_t and tt_t[0].get("subjects_taught"):
-                my_subjects = [
-                    s.strip() for s in tt_t[0]["subjects_taught"].split(",") if s.strip()
-                ]
-        except Exception:
-            pass
-
+    # --------------------------------------------------------
+    # INITIALISE RESULTS DATA
+    # --------------------------------------------------------
     data = st.session_state.data
     df = data["df"]
 
-    if is_class_teacher and assigned_class:
-        
-        st.subheader(f"📊 Class Review — {assigned_class}")
-        st.info("You are a Class Teacher. You can view all subjects for your class but cannot edit marks.")
-        
+    is_class_teacher = False
+    assigned_class = None
+    my_subjects = []
+    assignments = []
+    teacher_tt_id = None
+
+    # --------------------------------------------------------
+    # IDENTIFY TEACHER AND LOAD TIMETABLE ASSIGNMENTS
+    # --------------------------------------------------------
+    if st.session_state.user_role == "teacher":
+
+        teacher_name = st.session_state.get("student_name", "")
+
         try:
-            students_in_class = supabase.table("students").select("username").eq("class_name", assigned_class).execute().data or []
-            allowed = [str(s["username"]) for s in students_in_class]
-        except Exception:
-            allowed = []
-    
-    if allowed and "admission_col" in data:
-        class_df = df[df[data["admission_col"]].astype(str).isin(allowed)]
-    else:
-        class_df = df[df[data["stream_col"]].astype(str).str.lower() == str(assigned_class).lower()]
-    
-    if class_df.empty:
-        st.warning(f"No students found in {assigned_class}.")
-        st.stop()
-    
-    display_cols = [data["name_col"]] + data["subject_cols"]
-    st.dataframe(class_df[display_cols], use_container_width=True, hide_index=True)
-    st.stop()
+            tt_t = (
+                supabase.table("tt_teachers")
+                .select("id, full_name, subjects_taught")
+                .eq("full_name", teacher_name)
+                .execute()
+                .data or []
+            )
 
-        # --- SUBJECT TEACHER: EDITABLE MARK ENTRY ---
-    st.subheader("📝 Enter Marks")
-    st.caption("Select a class and subject, enter marks, then submit for approval.")
+            if tt_t:
+                teacher_tt_id = tt_t[0]["id"]
 
-    # Get this teacher's assignments from timetable
-    try:
-        tt_t = supabase.table("tt_teachers").select("id, subjects_taught").eq("full_name", st.session_state.get("student_name", "")).execute().data
-        teacher_tt_id = tt_t[0]["id"] if tt_t else None
-        assignments = supabase.table("tt_class_teacher").select("class_name, subject_name").eq("teacher_id", teacher_tt_id).execute().data or []
-    except Exception:
-        assignments = []
+                if tt_t[0].get("subjects_taught"):
+                    my_subjects = [
+                        s.strip()
+                        for s in tt_t[0]["subjects_taught"].split(",")
+                        if s.strip()
+                    ]
 
-    my_classes = sorted(set(a["class_name"] for a in assignments if a.get("class_name")))
-    classes = my_classes if my_classes else sorted(df[data["stream_col"]].astype(str).unique().tolist())
-    selected_class = st.selectbox("Select Class", classes)
-    selected_subject = st.selectbox("Select Subject", subject_options)
-    
-    # Get students in this class from the students table
-    try:
-        students_in_class = supabase.table("students").select("username, student_full_name").eq("class_name", selected_class).execute().data or []
-        allowed_usernames = [str(s["username"]) for s in students_in_class]
-    except Exception:
-        allowed_usernames = []
-    
-    if allowed_usernames and "admission_col" in data:
-        class_df = df[df[data["admission_col"]].astype(str).isin(allowed_usernames)]
-    else:
-        class_df = df[df[data["stream_col"]].astype(str).str.lower() == str(selected_class).lower()]
-    
-    if class_df.empty:
-        st.warning(f"No students found in {selected_class}.")
-        st.stop()
+                assignments = (
+                    supabase.table("tt_class_teacher")
+                    .select("class_name, subject_name")
+                    .eq("teacher_id", teacher_tt_id)
+                    .execute()
+                    .data or []
+                )
 
-    subject_col = None
-    for c in data["subject_cols"]:
-        if clean_label(c).lower() == selected_subject.lower():
-            subject_col = c
-            break
+        except Exception as e:
+            st.error(f"Could not retrieve teacher assignments: {e}")
+            st.stop()
 
-    if subject_col is None:
-        st.warning(f"Subject '{selected_subject}' not found in the results data.")
-        st.stop()
+    # --------------------------------------------------------
+    # CLASS TEACHER: READ-ONLY REVIEW
+    # --------------------------------------------------------
+    if is_class_teacher:
 
-    term = data.get("analysis_term", "y3t1")
-    st.markdown(f"**{selected_subject} — {selected_class} — {term.upper()}**")
+        if not assigned_class:
+            st.error("Your account has no assigned class.")
+            st.stop()
 
-    existing_marks = {}
-    try:
-        rows = supabase.table("marks").select("*").eq("class_name", selected_class).eq("subject_name", selected_subject).eq("term", term).execute().data or []
-        for r in rows:
-            existing_marks[str(r["student_username"])] = r
-    except Exception:
-        pass
+        st.subheader(f"📊 Class Review — {assigned_class}")
 
-    marks_input = {}
-    for _, srow in class_df.iterrows():
-        student_name = str(srow[data["name_col"]])
-        adm = str(srow[data["admission_col"]]) if "admission_col" in data else student_name
-        if adm in existing_marks and existing_marks[adm].get("mark") is not None:
-            current = float(existing_marks[adm]["mark"])
-        else:
-            current = float(srow[subject_col]) if pd.notna(srow[subject_col]) else 0.0
-        marks_input[adm] = st.number_input(
-            f"{student_name} ({adm})",
-            min_value=0.0, max_value=100.0,
-            value=current, step=1.0,
-            key=f"mark_{adm}_{selected_subject}"
+        st.info(
+            "You can view all subjects and student performance "
+            "in your assigned class, but cannot edit marks."
         )
 
+        allowed = []
+
+        try:
+            students_in_class = (
+                supabase.table("students")
+                .select("username")
+                .eq("class_name", assigned_class)
+                .execute()
+                .data or []
+            )
+
+            allowed = [
+                str(s["username"]).strip()
+                for s in students_in_class
+                if s.get("username")
+            ]
+
+        except Exception as e:
+            st.warning(f"Could not retrieve student registry: {e}")
+
+        if "admission_col" in data and allowed:
+
+            class_df = df[
+                df[data["admission_col"]]
+                .astype(str)
+                .str.strip()
+                .isin(allowed)
+            ]
+
+        elif "stream_col" in data:
+
+            class_df = df[
+                df[data["stream_col"]]
+                .astype(str)
+                .str.strip()
+                .str.lower()
+                == str(assigned_class).strip().lower()
+            ]
+
+        else:
+            st.error("Cannot identify the student class column.")
+            st.stop()
+
+        if class_df.empty:
+            st.warning(f"No students found in {assigned_class}.")
+            st.stop()
+
+        display_cols = (
+            [data["name_col"]] + data["subject_cols"]
+        )
+
+        display_cols = [
+            c for c in display_cols
+            if c in class_df.columns
+        ]
+
+        st.dataframe(
+            class_df[display_cols],
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.stop()
+
+    # --------------------------------------------------------
+    # SUBJECT TEACHER: MARK ENTRY
+    # --------------------------------------------------------
+    st.subheader("📝 Enter Marks")
+    st.caption(
+        "Select your assigned class and subject, enter marks, "
+        "then submit for approval."
+    )
+
+    if st.session_state.user_role != "teacher":
+        st.error("This mark-entry section is for teachers only.")
+        st.stop()
+
+    if not teacher_tt_id:
+        st.error("Your teacher profile could not be found in the timetable.")
+        st.stop()
+
+    if not assignments:
+        st.error("No classes or subjects have been assigned to your account.")
+        st.stop()
+
+    # --------------------------------------------------------
+    # SELECT ASSIGNED CLASS
+    # --------------------------------------------------------
+    my_classes = sorted({
+        a["class_name"]
+        for a in assignments
+        if a.get("class_name")
+    })
+
+    if not my_classes:
+        st.error("No classes are assigned to this teacher.")
+        st.stop()
+
+    selected_class = st.selectbox(
+        "Select Class",
+        my_classes
+    )
+
+    # --------------------------------------------------------
+    # SELECT SUBJECT ASSIGNED TO THIS CLASS
+    # --------------------------------------------------------
+    my_class_subjects = sorted({
+        a["subject_name"]
+        for a in assignments
+        if a.get("class_name") == selected_class
+        and a.get("subject_name")
+    })
+
+    if not my_class_subjects:
+        st.warning("No subjects assigned to you in this class.")
+        st.stop()
+
+    selected_subject = st.selectbox(
+        "Select Subject",
+        my_class_subjects
+    )
+
+    # --------------------------------------------------------
+    # GET STUDENTS IN SELECTED CLASS
+    # --------------------------------------------------------
+    try:
+        students_in_class = (
+            supabase.table("students")
+            .select("username, student_full_name")
+            .eq("class_name", selected_class)
+            .execute()
+            .data or []
+        )
+
+        allowed_usernames = {
+            str(s["username"]).strip()
+            for s in students_in_class
+            if s.get("username")
+        }
+
+    except Exception as e:
+        st.error(f"Could not retrieve students: {e}")
+        st.stop()
+
+        # --------------------------------------------------------
+    # BUILD CLASS LIST FROM THE MASTER STUDENT REGISTRY
+    # --------------------------------------------------------
+    if not students_in_class:
+        st.warning(
+            f"No students are registered in {selected_class} "
+            "in the Student Master Registry."
+        )
+        st.stop()
+
+    class_df = pd.DataFrame(students_in_class)
+
+    class_df["admission_number"] = (
+        class_df["username"].astype(str).str.strip()
+    )
+
+    class_df["student_name"] = (
+        class_df["student_full_name"].fillna("Unknown Student").astype(str)
+    )
+
+    class_df = class_df.sort_values(
+        by="student_name"
+    ).reset_index(drop=True)
+
+    # --------------------------------------------------------
+    
+
+        # --------------------------------------------------------
+    # TERM AND EXISTING MARKS
+    # --------------------------------------------------------
+
+    # DETERMINE TERM FROM SELECTED CLASS AND SCHOOL SETTINGS
+    import re
+
+    form_match = re.search(
+        r"Form\s*(\d+)",
+        selected_class,
+        re.IGNORECASE
+    )
+
+    if not form_match:
+        st.error(f"Cannot determine form from class: {selected_class}")
+        st.stop()
+
+    form_number = form_match.group(1)
+
+    current_term = st.session_state.get("current_term", "Term 1")
+
+    term_match = re.search(r"(\d+)", str(current_term))
+
+    if not term_match:
+        st.error("The current school term is not configured correctly.")
+        st.stop()
+
+    term_number = term_match.group(1)
+
+    term = f"f{form_number}t{term_number}"
+
+    st.markdown(
+        f"**{selected_subject} — {selected_class} — {term.upper()}**"
+    )
+
+    # --------------------------------------------------------
+    # RETRIEVE EXISTING MARKS
+    # --------------------------------------------------------
+    existing_marks = {}
+
+    try:
+        rows = (
+            supabase.table("marks")
+            .select("*")
+            .eq("class_name", selected_class)
+            .eq("subject_name", selected_subject)
+            .eq("term", term)
+            .execute()
+            .data or []
+        )
+
+        for r in rows:
+            existing_marks[str(r["student_username"])] = r
+
+    except Exception as e:
+        st.error(f"Could not retrieve existing marks: {e}")
+        st.stop()
+
+    # --------------------------------------------------------
+    # CONTINUOUS CLASS MARKS REGISTER
+    # --------------------------------------------------------
+    # --------------------------------------------------------
+    st.markdown("### Class Marks Register")
+
+    register_rows = []
+
+    for _, srow in class_df.iterrows():
+        adm = str(srow["admission_number"]).strip()
+
+        previous = existing_marks.get(adm, {})
+        current_mark = previous.get("mark")
+
+        register_rows.append({
+            "Admission No.": adm,
+            "Student Name": srow["student_name"],
+            "Marks": float(current_mark) if current_mark is not None else 0.0
+        })
+
+    register_df = pd.DataFrame(register_rows)
+    # --------------------------------------------------------
+
+    # --------------------------------------------------------
+    # CHECK WHETHER MARKS CAN BE EDITED
+    # --------------------------------------------------------
+
+    existing_statuses = {
+        str(row.get("status", "draft")).lower()
+        for row in existing_marks.values()
+    }
+
+    register_locked = any(
+        status in ["submitted", "approved"]
+        for status in existing_statuses
+    )
+
+    if register_locked:
+        st.warning(
+            "This register has been submitted or approved. "
+            "Editing is currently locked."
+        )
+
+    else:
+        st.info("Draft register: You can edit and save your marks.")
+
+    # --------------------------------------------------------
+    # CONTINUOUS CLASS MARKS REGISTER
+    # --------------------------------------------------------
+
+    edited_register = st.data_editor(
+        register_df,
+        use_container_width=True,
+        hide_index=True,
+        num_rows="fixed",
+        disabled=(
+            ["Admission No.", "Student Name"]
+            if not register_locked
+            else True
+        ),
+        column_config={
+            "Admission No.": st.column_config.TextColumn(
+                "Admission No."
+            ),
+            "Student Name": st.column_config.TextColumn(
+                "Student Name"
+            ),
+            "Marks": st.column_config.NumberColumn(
+                "Marks (out of 100)",
+                min_value=0,
+                max_value=100,
+                step=1,
+                format="%.0f"
+            )
+        },
+        key=f"marks_register_{selected_class}_{selected_subject}_{term}"
+    )
+
+    marks_input = {
+        str(row["Admission No."]): float(row["Marks"])
+        for _, row in edited_register.iterrows()
+    }
+
+        # --------------------------------------------------------
+    # SAVE AND SUBMIT BUTTONS
+    # --------------------------------------------------------
+
     col_a, col_b = st.columns(2)
+
     with col_a:
-        save_draft = st.button("💾 Save Draft", use_container_width=True)
+        save_draft = st.button(
+            "💾 Save Draft",
+            use_container_width=True,
+            disabled=register_locked,
+            key=f"teacher_save_draft_{selected_class}_{selected_subject}_{term}"
+        )
+
     with col_b:
-        submit_marks = st.button("✅ Submit for Approval", type="primary", use_container_width=True)
+        submit_marks = st.button(
+            "✅ Submit for Approval",
+            type="primary",
+            use_container_width=True,
+            disabled=register_locked,
+            key=f"teacher_submit_marks_{selected_class}_{selected_subject}_{term}"
+        )
+
+    
+
+
+    
+
+    # --------------------------------------------------------
+    # SAVE MARKS - AUTHORIZED TEACHER + MASTER REGISTRY
+    # --------------------------------------------------------
 
     def save_marks(status_value):
+
         saved = 0
+
+        if st.session_state.get("user_role") != "teacher":
+            st.error("Only authorized teachers may save marks here.")
+            return 0
+
+        if status_value not in ["draft", "submitted"]:
+            st.error("Invalid marks register status.")
+            return 0
+
+        username = str(
+            st.session_state.get("username", "")
+        ).strip()
+
+        if not username:
+            st.error("Logged-in username is missing.")
+            return 0
+
+        # 1. Verify teacher account
+        try:
+            user_result = (
+                supabase.table("users")
+                .select("username, role, teacher_code, teacher_type, assigned_class")
+                .eq("username", username)
+                .execute()
+            )
+
+            user_rows = user_result.data or []
+
+            if len(user_rows) != 1:
+                st.error("Teacher account is missing or duplicated.")
+                return 0
+
+            teacher_user = user_rows[0]
+
+            if teacher_user.get("role") != "teacher":
+                st.error("This account is not authorized.")
+                return 0
+
+            teacher_code = str(
+                teacher_user.get("teacher_code") or ""
+            ).strip()
+
+            if not teacher_code:
+                st.error("Your teacher account has no teacher code.")
+                return 0
+
+        except Exception as e:
+            st.error(f"Could not verify teacher account: {e}")
+            return 0
+
+        # 2. Resolve teacher profile
+        try:
+            teacher_result = (
+                supabase.table("tt_teachers")
+                .select("id, teacher_code")
+                .eq("teacher_code", teacher_code)
+                .execute()
+            )
+
+            teacher_rows = teacher_result.data or []
+
+            if len(teacher_rows) != 1:
+                st.error("Teacher profile is missing or duplicated.")
+                return 0
+
+            teacher_id = teacher_rows[0]["id"]
+
+        except Exception as e:
+            st.error(f"Could not verify teacher profile: {e}")
+            return 0
+
+        # 3. Verify class and subject allocation
+        try:
+            allocation_result = (
+                supabase.table("tt_class_teacher")
+                .select("class_name, subject_name")
+                .eq("teacher_id", teacher_id)
+                .execute()
+            )
+
+            allocations = allocation_result.data or []
+
+            normalized_class = str(selected_class).strip().casefold()
+            normalized_subject = str(selected_subject).strip().casefold()
+
+            authorized = any(
+                str(a.get("class_name", "")).strip().casefold()
+                == normalized_class
+                and
+                str(a.get("subject_name", "")).strip().casefold()
+                == normalized_subject
+                for a in allocations
+            )
+
+            if not authorized:
+                st.error(
+                    "You are not allocated to teach this subject "
+                    "in the selected class."
+                )
+                return 0
+
+        except Exception as e:
+            st.error(f"Could not verify teaching allocation: {e}")
+            return 0
+
+        # 4. Initialize privileged client
+        try:
+            marks_client = get_school_privileged_client()
+
+        except Exception as e:
+            st.error(f"Could not initialize secure marks client: {e}")
+            return 0
+
+        # 5. Save verified students
         for adm, value in marks_input.items():
-            row = class_df[class_df[data["admission_col"]].astype(str) == adm] if "admission_col" in data else class_df[class_df[data["name_col"]].astype(str) == adm]
+
+            row = class_df[
+                class_df["admission_number"].astype(str).str.strip()
+                == str(adm).strip()
+            ]
+
             if row.empty:
+                st.warning(f"Student {adm} was not found.")
                 continue
-            sname = str(row.iloc[0][data["name_col"]])
+
+            student_name = str(row.iloc[0]["student_name"])
+
+            try:
+                mark_value = float(value)
+
+                if not 0 <= mark_value <= 100:
+                    st.warning(
+                        f"Mark for {adm} must be between 0 and 100."
+                    )
+                    continue
+
+            except (TypeError, ValueError):
+                st.warning(f"Invalid mark for student {adm}.")
+                continue
+
             payload = {
-                "student_username": adm,
-                "student_name": sname,
+                "student_username": str(adm).strip(),
+                "student_name": student_name,
                 "class_name": selected_class,
                 "subject_name": selected_subject,
                 "term": term,
-                "mark": float(value),
+                "mark": mark_value,
                 "status": status_value,
-                "submitted_by": st.session_state.get("username"),
-                "submitted_at": datetime.now().isoformat() if status_value == "submitted" else None,
+                "submitted_by": username,
+                "submitted_at": (
+                    datetime.now().isoformat()
+                    if status_value == "submitted"
+                    else None
+                ),
                 "updated_at": datetime.now().isoformat(),
             }
+
             try:
-                supabase.table("marks").upsert(payload, on_conflict="student_username,subject_name,term").execute()
+                existing_result = (
+                    marks_client.table("marks")
+                    .select("id, status")
+                    .eq("student_username", str(adm).strip())
+                    .eq("class_name", selected_class)
+                    .eq("subject_name", selected_subject)
+                    .eq("term", term)
+                    .execute()
+                )
+
+                existing_rows = existing_result.data or []
+
+                if len(existing_rows) > 1:
+                    st.error(
+                        f"Duplicate records found for {adm}. "
+                        "Resolve them before saving."
+                    )
+                    continue
+
+                if existing_rows:
+
+                    existing = existing_rows[0]
+                    existing_status = str(
+                        existing.get("status", "draft")
+                    ).lower()
+
+                    if existing_status in ["submitted", "approved"]:
+                        st.warning(
+                            f"{adm}: marks are already "
+                            f"{existing_status} and cannot be overwritten."
+                        )
+                        continue
+
+                    (
+                        marks_client.table("marks")
+                        .update(payload)
+                        .eq("id", existing["id"])
+                        .execute()
+                    )
+
+                else:
+
+                    marks_client.table("marks").insert(
+                        payload
+                    ).execute()
+
                 saved += 1
+
             except Exception as e:
                 st.error(f"Failed to save {adm}: {e}")
         return saved
+                
+
+        
+
+    # --------------------------------------------------------
+    # HANDLE BUTTON ACTIONS
+    # --------------------------------------------------------
 
     if save_draft:
         saved = save_marks("draft")
-        st.success(f"✅ Saved {saved} marks as draft.")
+
+        if saved > 0:
+            st.success(f"Saved {saved} marks as draft.")
+        else:
+            st.error("No marks were saved. Check the errors above.")
 
     if submit_marks:
         saved = save_marks("submitted")
-        st.success(f"✅ Submitted {saved} marks for Exams Officer approval.")
-        st.info("Once submitted, you cannot edit these marks. Contact the Exams Officer to reject and unlock if correction is needed.")
+
+        if saved > 0:
+            st.success(
+                f"Submitted {saved} marks for Exams Officer approval."
+            )
+        else:
+            st.error("No marks were submitted.")
+
+        
+
 
 
 # ============================================================
@@ -8392,7 +9968,7 @@ elif page == "🤖 AI Advisor":
 
 elif page == "Settings":
     st.subheader("School Profile & System Settings")
-    tab_profile, tab_password, tab_teachers, tab_clerks, tab_parents, tab_students, tab_format, tab_exams, tab_admins, tab_tt_setup, tab_ito, tab_backup, tab_bulk, tab_health = st.tabs([
+    tab_profile, tab_password, tab_teachers, tab_clerks, tab_parents, tab_students, tab_format, tab_exams, tab_admins, tab_tt_setup, tab_ito, tab_backup, tab_bulk, tab_health, tab_credentials = st.tabs([
         "🏫 School Profile",
         "🔒 Change Password",
         "👨‍🏫 Teacher Accounts",
@@ -8406,7 +9982,8 @@ elif page == "Settings":
         "🖥️ IT Officer Accounts",
         "💾 Backup & Data",
         "📥 Bulk Import",
-        "🖥️ System Health"
+        "🖥️ System Health",
+        "🔑 Credential Management"
     ])
 
     # ============================================================
@@ -8775,9 +10352,9 @@ For **every term**, the app expects 3 types of columns:
         st.markdown("### 3️⃣ Example header row")
         st.code(
             "name | stream | admission number | "
-            "y1t1maths | y1t1english | y1t1biology | y1t1totals | y1t1_avg | "
-            "y1t2maths | y1t2english | y1t2biology | y1t2totals | y1t2_avg | "
-            "y2t1maths | y2t1english | y2t1biology | y2t1totals | y2t1_avg",
+            "f1t1maths | f1t1english | f1t1biology | f1t1totals | f1t1_avg | "
+            "f1t2maths | f1t2english | f1t2biology | f1t2totals | f1t2_avg | "
+            "f2t1maths | f2t1english | f2t1biology | f2t1totals | f2t1_avg",
             language="text"
         )
 
@@ -8830,6 +10407,8 @@ For **every term**, the app expects 3 types of columns:
             }
 
             template_df = pd.DataFrame(template_data)
+            st.write("DEBUG: Generated Excel columns")
+            st.write(template_df.columns.tolist())
 
             # Continue with your existing Excel generation and download code here.
 
@@ -9597,6 +11176,375 @@ For **every term**, the app expects 3 types of columns:
             st.write(f"**School:** {st.session_state.school_name}")
             st.write(f"**Academic Year:** {st.session_state.get('academic_year', '')}")
             st.write(f"**Current Term:** {st.session_state.get('current_term', '')}")
+            
+    
+    # ============================================================
+    # TAB 15: Credential Management
+    # ============================================================
+    with tab_credentials:
+
+        if st.session_state.user_role not in ["admin", "principal"]:
+            st.error("🔒 Credential Management is restricted to school administrators.")
+
+        else:
+            st.subheader("🔑 Credential Management")
+            st.caption(
+                "Reset individual or multiple account passwords without "
+                "changing usernames, student records, or parent-child links."
+            )
+
+            try:
+                credential_client = get_school_privileged_client()
+
+                # ------------------------------------------------
+                # 1. LOAD USER ACCOUNTS
+                # ------------------------------------------------
+                users_result = (
+                    credential_client.table("users")
+                    .select("username,role,student_name,must_change_password")
+                    .order("username")
+                    .execute()
+                )
+
+                credential_users = users_result.data or []
+
+                if not credential_users:
+                    st.info("No user accounts found.")
+
+                else:
+                    credential_df = pd.DataFrame(credential_users)
+
+                    # ------------------------------------------------
+                    # 2. LOAD CORRECT NAMES FOR EACH ACCOUNT TYPE
+                    # ------------------------------------------------
+                    student_result = (
+                        credential_client.table("students")
+                        .select("username,student_full_name")
+                        .execute()
+                    )
+
+                    parent_result = (
+                        credential_client.table("parents")
+                        .select("username,parent_name")
+                        .execute()
+                    )
+
+                    # Keep all names where duplicate student usernames exist.
+                    student_names = {}
+
+                    for record in student_result.data or []:
+                        username = str(record.get("username", "")).strip()
+                        full_name = str(
+                            record.get("student_full_name", "")
+                        ).strip()
+
+                        if username and full_name:
+                            student_names.setdefault(username, [])
+
+                            if full_name not in student_names[username]:
+                                student_names[username].append(full_name)
+
+                    parent_names = {}
+
+                    for record in parent_result.data or []:
+                        username = str(record.get("username", "")).strip()
+                        parent_name = str(
+                            record.get("parent_name", "")
+                        ).strip()
+
+                        if username and parent_name:
+                            parent_names[username] = parent_name
+
+                    # ------------------------------------------------
+                    # 3. CREATE ROLE-APPROPRIATE ACCOUNT NAMES
+                    # ------------------------------------------------
+                    def get_credential_account_name(row):
+
+                        username = str(row.get("username", "")).strip()
+                        role = str(row.get("role", "")).lower().strip()
+
+                        if role == "student":
+                            names = student_names.get(username, [])
+
+                            if names:
+                                return " / ".join(names)
+
+                        elif role == "parent":
+                            name = parent_names.get(username)
+
+                            if name:
+                                return name
+
+                        # Fallback for teachers and other account types.
+                        return (
+                            str(row.get("student_name") or "").strip()
+                            or "Name not available"
+                        )
+
+                    credential_df["account_name"] = credential_df.apply(
+                        get_credential_account_name,
+                        axis=1
+                    )
+
+                    # ------------------------------------------------
+                    # 4. FILTER ACCOUNTS BY ROLE
+                    # ------------------------------------------------
+                    st.markdown("### Select Accounts")
+
+                    role_filter = st.selectbox(
+                        "Filter by account role",
+                        ["All Roles"] + sorted(
+                            credential_df["role"].dropna().unique().tolist()
+                        ),
+                        key="credential_role_filter"
+                    )
+
+                    if role_filter != "All Roles":
+                        credential_df = credential_df[
+                            credential_df["role"] == role_filter
+                        ]
+
+                    # ------------------------------------------------
+                    # 5. SEARCH BY USERNAME OR CORRECT ACCOUNT NAME
+                    # ------------------------------------------------
+                    search_username = st.text_input(
+                        "Search username or account name",
+                        key="credential_search"
+                    )
+
+                    if search_username.strip():
+                        search_text = search_username.strip().lower()
+
+                        credential_df = credential_df[
+                            credential_df["username"].astype(str).str.lower().str.contains(
+                                search_text, na=False
+                            )
+                            |
+                            credential_df["account_name"].astype(str).str.lower().str.contains(
+                                search_text, na=False
+                            )
+                        ]
+
+                    # Display the filtered accounts.
+                    st.dataframe(
+                        credential_df[
+                            [
+                                "username",
+                                "role",
+                                "account_name",
+                                "must_change_password"
+                            ]
+                        ],
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    # ------------------------------------------------
+                    # 6. INDIVIDUAL ACCOUNT SELECTION
+                    # ------------------------------------------------
+                    account_options = credential_df["username"].astype(str).tolist()
+
+                    account_labels = {}
+
+                    for _, row in credential_df.iterrows():
+                        username = str(row["username"])
+                        account_labels[username] = (
+                            f"{username} — {row['account_name']} "
+                            f"({row['role']})"
+                        )
+
+                    selected_accounts = st.multiselect(
+                        "Choose individual account(s) to reset",
+                        options=account_options,
+                        format_func=lambda username: account_labels.get(
+                            username, username
+                        ),
+                        key="credential_selected_accounts"
+                    )
+
+                    st.caption(
+                        f"{len(selected_accounts)} account(s) selected."
+                    )
+
+                    # ------------------------------------------------
+                    # 7. WHOLE-SCHOOL RESET CONTROL
+                    # ------------------------------------------------
+                    reset_all = st.checkbox(
+                        "Reset ALL accounts in this school",
+                        key="credential_reset_all"
+                    )
+
+                    st.warning(
+                        "Resetting a password invalidates the current password "
+                        "and requires the account holder to change the temporary "
+                        "password at their next login."
+                    )
+
+                    confirm_reset = st.checkbox(
+                        "I understand that selected accounts will lose their current passwords.",
+                        key="credential_confirm_reset"
+                    )
+
+                    # ------------------------------------------------
+                    # 8. RESET PASSWORDS
+                    # ------------------------------------------------
+                    if st.button(
+                        "🔄 Reset Passwords",
+                        type="primary",
+                        key="credential_reset_button"
+                    ):
+
+                        if not confirm_reset:
+                            st.error("Please confirm the password reset first.")
+
+                        elif reset_all:
+                            st.error(
+                                "Whole-school reset is not enabled yet. "
+                                "Please select individual accounts instead."
+                            )
+
+                        elif not selected_accounts:
+                            st.error("Please select at least one account.")
+
+                        else:
+                            import secrets
+                            import string
+
+                            temporary_credentials = []
+                            reset_usernames = []
+
+                            for account_username in selected_accounts:
+
+                                temporary_password = (
+                                    "".join(
+                                        secrets.choice(string.ascii_letters)
+                                        for _ in range(6)
+                                    )
+                                    +
+                                    "".join(
+                                        secrets.choice(string.digits)
+                                        for _ in range(2)
+                                    )
+                                )
+
+                                credential_client.table("users").update({
+                                    "password": hash_password(temporary_password),
+                                    "must_change_password": True
+                                }).eq(
+                                    "username", account_username
+                                ).execute()
+
+                                account_info = credential_df[
+                                    credential_df["username"].astype(str)
+                                    == str(account_username)
+                                ].iloc[0]
+
+                                temporary_credentials.append({
+                                    "username": account_username,
+                                    "account_name": account_info.get(
+                                        "account_name",
+                                        "Name not available"
+                                    ),
+                                    "role": account_info.get("role", ""),
+                                    "temporary_password": temporary_password
+                                })
+
+                                reset_usernames.append(account_username)
+
+                            # ------------------------------------------------
+                            # 9. SAVE RESET AUDIT
+                            # ------------------------------------------------
+                            credential_client.table(
+                                "credential_reset_audit"
+                            ).insert({
+                                "admin_username": st.session_state.username,
+                                "reset_scope": "selected_accounts",
+                                "affected_usernames": reset_usernames,
+                                "affected_count": len(reset_usernames)
+                            }).execute()
+
+                            st.session_state.temporary_credentials = (
+                                temporary_credentials
+                            )
+
+                            st.success(
+                                f"Successfully reset "
+                                f"{len(temporary_credentials)} account(s)."
+                            )
+
+                            st.rerun()
+
+                    # ------------------------------------------------
+                    # 10. DISPLAY AND DOWNLOAD TEMPORARY CREDENTIALS
+                    # ------------------------------------------------
+                    if st.session_state.get("temporary_credentials"):
+
+                        st.markdown("### 📥 Temporary Credentials")
+
+                        temp_df = pd.DataFrame(
+                            st.session_state.temporary_credentials
+                        )
+
+                        st.dataframe(
+                            temp_df,
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+                        st.download_button(
+                            "⬇️ Download Temporary Credentials CSV",
+                            data=temp_df.to_csv(index=False).encode("utf-8"),
+                            file_name="SAM_Temporary_Credentials.csv",
+                            mime="text/csv",
+                            key="credential_download_csv"
+                        )
+
+                    st.divider()
+
+                    # ------------------------------------------------
+                    # 11. PASSWORD RESET AUDIT HISTORY
+                    # ------------------------------------------------
+                    st.markdown("### 📋 Password Reset Audit History")
+
+                    try:
+                        audit_result = (
+                            credential_client.table("credential_reset_audit")
+                            .select("*")
+                            .order("reset_at", desc=True)
+                            .limit(100)
+                            .execute()
+                        )
+
+                        audit_records = audit_result.data or []
+
+                        if audit_records:
+                            audit_df = pd.DataFrame(audit_records)
+
+                            st.dataframe(
+                                audit_df[
+                                    [
+                                        "reset_at",
+                                        "admin_username",
+                                        "reset_scope",
+                                        "affected_count",
+                                        "affected_usernames"
+                                    ]
+                                ],
+                                use_container_width=True,
+                                hide_index=True
+                            )
+
+                        else:
+                            st.info("No password reset history yet.")
+
+                    except Exception as audit_error:
+                        st.warning(
+                            f"Could not load reset history: {audit_error}"
+                        )
+
+            except Exception as e:
+                st.error(f"Credential Management error: {e}")
+
                 # ============================================================
         # TAB 14: Bulk Import
     # ============================================================
@@ -9646,7 +11594,7 @@ For **every term**, the app expects 3 types of columns:
                             
                             if result["created"]:
                                 st.success(f"✅ Successfully created {len(result['created'])} accounts!")
-                                excel_data = generate_credentials_excel(result["created"])
+                                excel_data = pd.DataFrame(     result["created"] ).to_csv(     index=False ).encode("utf-8-sig")
                                 st.download_button(
                                     label="📥 Download Passwords (Excel)",
                                     data=excel_data,
@@ -9688,20 +11636,45 @@ For **every term**, the app expects 3 types of columns:
                 uploaded_students = st.file_uploader("Choose Student Excel", type=["xlsx"], key="student_upload")
                 if uploaded_students:
                     st.success("File loaded. Click below to process.")
+
                     if st.button("Process Student Upload", type="primary"):
                         with st.spinner("Creating Student and Parent accounts..."):
+
                             df_s = pd.read_excel(uploaded_students)
                             result = process_master_student_upload(df_s)
-                            
+
                             if result["created"]:
-                                st.success(f"✅ Successfully created {len(result['created'])} accounts!")
-                                excel_data = generate_credentials_excel(result["created"])
-                                st.download_button(
-                                    label="📥 Download Passwords (Excel)",
-                                    data=excel_data,
-                                    file_name="Student_Parent_Passwords.xlsx",
-                                    mime="application/vnd.ms-excel"
+                                st.success(
+                                    f"Successfully created {len(result['created'])} new accounts!"
                                 )
+
+                                credentials_df = pd.DataFrame(result["created"])
+
+                                csv_data = credentials_df.to_csv(
+                                    index=False
+                                ).encode("utf-8-sig")
+
+                                st.download_button(
+                                    label="📥 Download Student & Parent Credentials",
+                                    data=csv_data,
+                                    file_name="Student_Parent_Credentials.csv",
+                                    mime="text/csv",
+                                    key="download_student_credentials"
+                                )
+
+                            else:
+                                st.info(
+                                    "No new accounts were created. "
+                                    "Existing accounts were preserved, "
+                                    "so there are no new passwords to download."
+                                )
+
+                            if result.get("skipped"):
+                                st.info(
+                                    f"{len(result['skipped'])} existing or duplicate "
+                                    "accounts/rows were skipped or preserved."
+                                )
+
                             if result["errors"]:
                                 st.error("Some rows failed to upload:")
                                 for err in result["errors"]:
