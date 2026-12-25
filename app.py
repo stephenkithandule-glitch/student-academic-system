@@ -5980,7 +5980,7 @@ if page == "Dashboard":
     # ============================================================
     # ADMIN / PRINCIPAL DASHBOARD
     # ============================================================
-    if st.session_state.user_role != "teacher":
+    if st.session_state.user_role in ["admin", "principal"]:
 
         # --- Switch to Teacher button (if admin also teaches) ---
         if is_also_teacher:
