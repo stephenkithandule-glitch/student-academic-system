@@ -6878,6 +6878,106 @@ if page == "Dashboard":
             </div>
         </div>
         """, unsafe_allow_html=True)
+                # ---------------------------------------------
+        # LOAD LIVE TEACHER ASSIGNMENTS AND STUDENTS
+        # ---------------------------------------------
+
+        teacher_username = str(
+            st.session_state.get("username", "")
+        ).strip()
+
+        teacher_classes = []
+        teacher_subjects = []
+        teacher_students = []
+
+        try:
+
+            # 1. Find the logged-in teacher's account
+            teacher_account = (
+                supabase.table("users")
+                .select("teacher_code, student_name")
+                .eq("username", teacher_username)
+                .execute()
+                .data or []
+            )
+
+            teacher_code = (
+                teacher_account[0].get("teacher_code")
+                if teacher_account else None
+            )
+
+            if teacher_code:
+
+                # 2. Link teacher account to timetable profile
+                timetable_profile = (
+                    supabase.table("tt_teachers")
+                    .select("id")
+                    .eq("teacher_code", teacher_code)
+                    .execute()
+                    .data or []
+                )
+
+                if timetable_profile:
+
+                    timetable_teacher_id = timetable_profile[0]["id"]
+
+                    # 3. Load actual class and subject allocations
+                    teacher_assignments = (
+                        supabase.table("tt_class_teacher")
+                        .select("class_name, subject_name")
+                        .eq("teacher_id", timetable_teacher_id)
+                        .execute()
+                        .data or []
+                    )
+
+                    teacher_classes = sorted({
+                        row["class_name"]
+                        for row in teacher_assignments
+                        if row.get("class_name")
+                    })
+
+                    teacher_subjects = sorted({
+                        row["subject_name"]
+                        for row in teacher_assignments
+                        if row.get("subject_name")
+                    })
+
+                    # 4. Load students belonging to assigned classes
+                    student_records = []
+
+                    for class_name in teacher_classes:
+
+                        class_students = (
+                            supabase.table("students")
+                            .select(
+                                "id, username, student_full_name, class_name"
+                            )
+                            .eq("class_name", class_name)
+                            .execute()
+                            .data or []
+                        )
+
+                        student_records.extend(class_students)
+
+                    # 5. Remove duplicates using student record ID
+                    unique_students = {
+                        str(student["id"]): student
+                        for student in student_records
+                        if student.get("id")
+                    }
+
+                    teacher_students = list(
+                        unique_students.values()
+                    )
+
+        except Exception as e:
+
+            st.error(
+                f"Could not load teacher assignments: {e}"
+            )
+        st.write("DEBUG - Teacher Classes:", teacher_classes)
+        st.write("DEBUG - Teacher Subjects:", teacher_subjects)
+        st.write("DEBUG - Student Count:", len(teacher_students))
 
         # --- TEACHER KPI CARDS ---
         col1, col2, col3, col4 = st.columns(4)
