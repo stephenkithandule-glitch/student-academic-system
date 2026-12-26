@@ -6481,6 +6481,21 @@ if page == "Dashboard":
                                 .select("id")
                                 .execute()
                             )
+                            after_return = (
+                                marks_client.table("marks")
+                                .select(
+                                    "id, student_username, student_name, mark, status"
+                                )
+                                .eq("class_name", selected_group[0])
+                                .eq("subject_name", selected_group[1])
+                                .eq("term", selected_group[2])
+                                .eq("submitted_by", selected_group[3])
+                                .eq("status", "rejected")
+                                .execute()
+                            )
+
+                            st.write("MARKS AFTER REJECTION")
+                            st.dataframe(pd.DataFrame(after_return.data))
 
                             if result.data:
                                 st.success(
