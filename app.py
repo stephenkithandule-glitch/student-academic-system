@@ -6980,7 +6980,7 @@ if page == "Dashboard":
         # --- TEACHER KPI CARDS ---
         col1, col2, col3, col4 = st.columns(4)
 
-                with col1:
+        with col1:
             class_summary = ", ".join(teacher_classes)
 
             st.markdown(f"""
