@@ -6975,6 +6975,44 @@ if page == "Dashboard":
             st.error(
                 f"Could not load teacher assignments: {e}"
             )
+                    # ---------------------------------------------
+        # LOAD LIVE TEACHER MARKS STATUS COUNTS
+        # ---------------------------------------------
+
+        teacher_marks = []
+
+        try:
+            marks_client = get_school_privileged_client()
+
+            teacher_marks = (
+                marks_client.table("marks")
+                .select("id, status")
+                .eq("submitted_by", teacher_username)
+                .execute()
+                .data or []
+            )
+
+        except Exception as e:
+            st.error(
+                f"Could not load teacher marks status: {e}"
+            )
+
+        draft_count = sum(
+            1 for row in teacher_marks
+            if str(row.get("status", "")).lower() == "draft"
+        )
+
+        returned_count = sum(
+            1 for row in teacher_marks
+            if str(row.get("status", "")).lower() == "rejected"
+        )
+
+        submitted_count = sum(
+            1 for row in teacher_marks
+            if str(row.get("status", "")).lower() == "submitted"
+        )
+
+        pending_teacher_marks = draft_count + returned_count
         
 
         # --- TEACHER KPI CARDS ---
@@ -7000,12 +7038,14 @@ if page == "Dashboard":
             </div>
             """, unsafe_allow_html=True)
 
-        with col3:
-            st.markdown("""
+                with col3:
+            st.markdown(f"""
             <div class="kpi-card kpi-red">
                 <div class="kpi-label">Pending Marks</div>
-                <div class="kpi-value">2</div>
-                <div class="kpi-delta">Needs attention</div>
+                <div class="kpi-value">{pending_teacher_marks}</div>
+                <div class="kpi-delta">
+                    {draft_count} drafts · {returned_count} returned
+                </div>
             </div>
             """, unsafe_allow_html=True)
 
