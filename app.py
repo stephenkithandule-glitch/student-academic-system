@@ -6383,7 +6383,9 @@ if page == "Dashboard":
 
             rejection_reason = st.text_area(
                 "Reason for returning submission (required for rejection)",
-                key="exams_rejection_reason"
+                key="exams_reject
+                
+                ion_reason"
             )
 
             approve_col, reject_col = st.columns(2)
@@ -7532,11 +7534,17 @@ elif page == "Academic Results":
     # --------------------------------------------------------
     # RETRIEVE EXISTING MARKS
     # --------------------------------------------------------
+        # --------------------------------------------------------
+    # RETRIEVE EXISTING MARKS
+    # --------------------------------------------------------
+
     existing_marks = {}
 
     try:
+        marks_client = get_school_privileged_client()
+
         rows = (
-            supabase.table("marks")
+            marks_client.table("marks")
             .select("*")
             .eq("class_name", selected_class)
             .eq("subject_name", selected_subject)
@@ -7546,15 +7554,23 @@ elif page == "Academic Results":
         )
 
         for r in rows:
-            adm_key = str(r["student_username"]).strip()
-        
+
+            adm_key = str(
+                r.get("student_username", "")
+            ).strip()
+
             if adm_key.endswith(".0") and adm_key[:-2].isdigit():
                 adm_key = adm_key[:-2]
-            
+
+            if adm_key:
                 existing_marks[adm_key] = r
 
     except Exception as e:
-        st.error(f"Could not retrieve existing marks: {e}")
+
+        st.error(
+            f"Could not retrieve existing marks: {e}"
+        )
+
         st.stop()
 
     # --------------------------------------------------------
