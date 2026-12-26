@@ -6975,28 +6975,28 @@ if page == "Dashboard":
             st.error(
                 f"Could not load teacher assignments: {e}"
             )
-        st.write("DEBUG - Teacher Classes:", teacher_classes)
-        st.write("DEBUG - Teacher Subjects:", teacher_subjects)
-        st.write("DEBUG - Student Count:", len(teacher_students))
+        
 
         # --- TEACHER KPI CARDS ---
         col1, col2, col3, col4 = st.columns(4)
 
-        with col1:
-            st.markdown("""
+                with col1:
+            class_summary = ", ".join(teacher_classes)
+
+            st.markdown(f"""
             <div class="kpi-card kpi-green">
                 <div class="kpi-label">My Classes</div>
-                <div class="kpi-value">3</div>
-                <div class="kpi-delta">Form 1 East, Form 2 West, Form 3 South</div>
+                <div class="kpi-value">{len(teacher_classes)}</div>
+                <div class="kpi-delta">{class_summary or 'No classes assigned'}</div>
             </div>
             """, unsafe_allow_html=True)
 
         with col2:
-            st.markdown("""
+            st.markdown(f"""
             <div class="kpi-card kpi-blue">
                 <div class="kpi-label">My Students</div>
-                <div class="kpi-value">120</div>
-                <div class="kpi-delta">Across my classes</div>
+                <div class="kpi-value">{len(teacher_students)}</div>
+                <div class="kpi-delta">Unique students across my classes</div>
             </div>
             """, unsafe_allow_html=True)
 
