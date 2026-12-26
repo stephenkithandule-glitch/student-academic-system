@@ -6752,12 +6752,7 @@ if page == "Dashboard":
                                 "No approved marks were reopened. "
                                 "They may have already changed status."
                             )
-                        else:
-
-                            st.warning(
-                                "No approved marks were reopened. "
-                                "They may have already changed status."
-                            )
+                        
 
                     except Exception as e:
 
