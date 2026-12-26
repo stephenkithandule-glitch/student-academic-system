@@ -6986,7 +6986,7 @@ if page == "Dashboard":
 
             teacher_marks = (
                 marks_client.table("marks")
-                .select("id, status")
+                .select("id, status, mark, subject_name")
                 .eq("submitted_by", teacher_username)
                 .execute()
                 .data or []
@@ -7013,6 +7013,19 @@ if page == "Dashboard":
         )
 
         pending_teacher_marks = draft_count + returned_count
+                # --- LIVE APPROVED SUBJECT MEAN ---
+
+        approved_marks = [
+            float(row["mark"])
+            for row in teacher_marks
+            if str(row.get("status", "")).lower() == "approved"
+            and row.get("mark") is not None
+        ]
+
+        if approved_marks:
+            subject_mean = sum(approved_marks) / len(approved_marks)
+        else:
+            subject_mean = 0
         
 
         # --- TEACHER KPI CARDS ---
@@ -7050,11 +7063,11 @@ if page == "Dashboard":
             """, unsafe_allow_html=True)
 
         with col4:
-            st.markdown("""
+            st.markdown(f"""
             <div class="kpi-card kpi-purple">
                 <div class="kpi-label">My Subject Mean</div>
-                <div class="kpi-value">72.4%</div>
-                <div class="kpi-delta">▲ Maths average</div>
+                <div class="kpi-value">{subject_mean:.1f}%</div>
+                <div class="kpi-delta">Approved marks average</div>
             </div>
             """, unsafe_allow_html=True)
 
