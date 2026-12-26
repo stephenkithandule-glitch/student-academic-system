@@ -7743,6 +7743,212 @@ elif page == "Academic Results":
         str(row["Admission No."]): float(row["Marks"])
         for _, row in edited_register.iterrows()
     }
+        # --------------------------------------------------------
+    # EXCEL MARKS UPLOAD + VALIDATION
+    # --------------------------------------------------------
+
+    st.markdown("### 📤 Upload Completed Excel Register")
+
+    uploaded_excel = st.file_uploader(
+        "Upload the completed marks template (.xlsx)",
+        type=["xlsx"],
+        key=f"teacher_excel_upload_{selected_class}_{selected_subject}_{term}"
+    )
+
+    if uploaded_excel is not None:
+
+        try:
+            uploaded_excel.seek(0)
+
+            upload_df = pd.read_excel(
+                uploaded_excel,
+                sheet_name="Marks Entry"
+            )
+
+            required_columns = [
+                "Admission No.",
+                "Student Name",
+                "Class",
+                "Subject",
+                "Exam",
+                "Marks"
+            ]
+
+            missing_columns = [
+                col for col in required_columns
+                if col not in upload_df.columns
+            ]
+
+            if missing_columns:
+                st.error(
+                    "Invalid template. Missing columns: "
+                    + ", ".join(missing_columns)
+                )
+
+            else:
+
+                upload_errors = []
+
+                # Normalize admission numbers
+                def normalize_admission(value):
+
+                    if pd.isna(value):
+                        return ""
+
+                    value = str(value).strip()
+
+                    if value.endswith(".0") and value[:-2].isdigit():
+                        value = value[:-2]
+
+                    return value
+
+                upload_df["Admission No."] = (
+                    upload_df["Admission No."]
+                    .apply(normalize_admission)
+                )
+
+                # Expected students in the selected class
+                expected_admissions = set(
+                    class_df["admission_number"]
+                    .astype(str)
+                    .str.strip()
+                )
+
+                uploaded_admissions = set(
+                    upload_df["Admission No."]
+                )
+
+                # Check duplicate admission numbers
+                duplicates = upload_df[
+                    upload_df["Admission No."].duplicated(keep=False)
+                ]["Admission No."].unique().tolist()
+
+                if duplicates:
+                    upload_errors.append(
+                        "Duplicate admission numbers: "
+                        + ", ".join(duplicates)
+                    )
+
+                # Check students outside the selected class
+                unexpected = uploaded_admissions - expected_admissions
+
+                if unexpected:
+                    upload_errors.append(
+                        "Students not belonging to "
+                        f"{selected_class}: "
+                        + ", ".join(sorted(unexpected))
+                    )
+
+                # Check that the complete class register is included
+                missing_students = (
+                    expected_admissions - uploaded_admissions
+                )
+
+                if missing_students:
+                    upload_errors.append(
+                        "The template is missing students: "
+                        + ", ".join(sorted(missing_students))
+                    )
+
+                # Check exam/class/subject details
+                for _, upload_row in upload_df.iterrows():
+
+                    uploaded_class = str(
+                        upload_row["Class"]
+                    ).strip()
+
+                    uploaded_subject = str(
+                        upload_row["Subject"]
+                    ).strip()
+
+                    uploaded_exam = str(
+                        upload_row["Exam"]
+                    ).strip().upper()
+
+                    if uploaded_class != selected_class:
+                        upload_errors.append(
+                            f"Wrong class in template: {uploaded_class}"
+                        )
+                        break
+
+                    if uploaded_subject != selected_subject:
+                        upload_errors.append(
+                            f"Wrong subject in template: {uploaded_subject}"
+                        )
+                        break
+
+                    if uploaded_exam != term.upper():
+                        upload_errors.append(
+                            f"Wrong examination in template: {uploaded_exam}"
+                        )
+                        break
+
+                # Validate marks
+                imported_marks = {}
+
+                for _, upload_row in upload_df.iterrows():
+
+                    adm = upload_row["Admission No."]
+
+                    raw_mark = upload_row["Marks"]
+
+                    if pd.isna(raw_mark) or str(raw_mark).strip() == "":
+                        imported_marks[adm] = None
+                        continue
+
+                    try:
+                        mark_value = float(raw_mark)
+
+                        if not 0 <= mark_value <= 100:
+                            upload_errors.append(
+                                f"{adm}: Mark must be between 0 and 100."
+                            )
+                            continue
+
+                        imported_marks[adm] = mark_value
+
+                    except (TypeError, ValueError):
+                        upload_errors.append(
+                            f"{adm}: Invalid mark value."
+                        )
+
+                # Display errors or preview
+                if upload_errors:
+
+                    st.error(
+                        "Excel upload failed validation. "
+                        "Correct the following errors:"
+                    )
+
+                    for error in upload_errors:
+                        st.warning(error)
+
+                else:
+
+                    st.success(
+                        "Excel register validated successfully."
+                    )
+
+                    st.dataframe(
+                        upload_df,
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    st.info(
+                        "These uploaded marks will be used by the "
+                        "existing Save Draft and Submit for Approval "
+                        "buttons below."
+                    )
+
+                    # Use the uploaded marks in the existing workflow
+                    marks_input = imported_marks
+
+        except Exception as e:
+
+            st.error(
+                f"Could not read the Excel marks file: {e}"
+            )
 
         # --------------------------------------------------------
     # SAVE AND SUBMIT BUTTONS
