@@ -6684,7 +6684,7 @@ if page == "Dashboard":
                         )
 
                         
-                                                if result.data:
+                        if result.data:
 
                             # ---------------------------------------------
                             # WRITE REOPENING EVENTS TO AUDIT LOG
