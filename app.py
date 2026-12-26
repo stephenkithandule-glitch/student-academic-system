@@ -7061,12 +7061,35 @@ if page == "Dashboard":
         st.markdown("<br>", unsafe_allow_html=True)
 
         # --- TEACHER ALERTS ---
-        st.markdown("""
-        <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
-            <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ ACTION REQUIRED</div>
-            <div style="font-size: 14px;">🔴 You have 2 classes pending marks submission.</div>
-        </div>
-        """, unsafe_allow_html=True)
+        
+        # --- LIVE TEACHER ALERTS ---
+
+        if pending_teacher_marks > 0:
+
+            alert_messages = []
+
+            if returned_count > 0:
+                alert_messages.append(
+                    f"🔴 {returned_count} marks returned for correction."
+                )
+
+            if draft_count > 0:
+                alert_messages.append(
+                    f"🟡 {draft_count} draft marks awaiting submission."
+                )
+
+            alert_text = " ".join(alert_messages)
+
+            st.warning(
+                f"⚠️ ACTION REQUIRED\n\n{alert_text}"
+            )
+
+        else:
+
+            st.success(
+                "✅ No marks currently require your action."
+            )
+
         
         # ---------------------------------------------
         # RETURNED MARKS FOR CORRECTION
