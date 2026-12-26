@@ -6980,6 +6980,39 @@ if page == "Dashboard":
         # ---------------------------------------------
 
         teacher_marks = []
+                # --- VERIFY APPROVED MARKS IN DATABASE ---
+
+        try:
+            approved_records = (
+                marks_client.table("marks")
+                .select(
+                    "id, status, mark, subject_name, class_name, term, submitted_by"
+                )
+                .eq("status", "approved")
+                .execute()
+                .data or []
+            )
+
+            teacher_approved_records = [
+                row for row in approved_records
+                if str(row.get("submitted_by", "")).strip().lower()
+                == str(teacher_username).strip().lower()
+            ]
+
+            st.write("DEBUG - All approved records:", len(approved_records))
+
+            st.write(
+                "DEBUG - Approved records belonging to this teacher:",
+                len(teacher_approved_records)
+            )
+
+            st.write(
+                "DEBUG - Approved marks sample:",
+                pd.DataFrame(teacher_approved_records).head(5)
+            )
+
+        except Exception as e:
+            st.error(f"Approved marks verification failed: {e}")
 
         try:
             marks_client = get_school_privileged_client()
