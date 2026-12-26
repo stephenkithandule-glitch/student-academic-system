@@ -6383,9 +6383,7 @@ if page == "Dashboard":
 
             rejection_reason = st.text_area(
                 "Reason for returning submission (required for rejection)",
-                key="exams_reject
-                
-                ion_reason"
+                key="exams_rejection_reason"
             )
 
             approve_col, reject_col = st.columns(2)
