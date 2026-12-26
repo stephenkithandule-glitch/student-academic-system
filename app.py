@@ -6532,6 +6532,155 @@ if page == "Dashboard":
             st.success(
                 "No marks submissions are currently awaiting review."
             )
+                    # ---------------------------------------------
+        # REOPEN APPROVED SUBMISSIONS
+        # ---------------------------------------------
+
+        st.markdown("---")
+        st.subheader("🔓 Reopen Approved Submission")
+
+        if not approved_df.empty:
+
+            approved_groups = (
+                approved_df.groupby(
+                    [
+                        "class_name",
+                        "subject_name",
+                        "term",
+                        "submitted_by"
+                    ],
+                    dropna=False
+                )
+                .size()
+                .reset_index(name="Students")
+            )
+
+            approved_options = [
+                (
+                    row["class_name"],
+                    row["subject_name"],
+                    row["term"],
+                    row["submitted_by"]
+                )
+                for _, row in approved_groups.iterrows()
+            ]
+
+            selected_approved_group = st.selectbox(
+                "Select approved submission to reopen",
+                approved_options,
+                format_func=lambda x: (
+                    f"{x[0]} | {x[1]} | {x[2]} | Teacher: {x[3]}"
+                ),
+                key="exams_reopen_approved_submission"
+            )
+
+            selected_approved_marks = approved_df[
+                (approved_df["class_name"] == selected_approved_group[0]) &
+                (approved_df["subject_name"] == selected_approved_group[1]) &
+                (approved_df["term"] == selected_approved_group[2]) &
+                (approved_df["submitted_by"] == selected_approved_group[3])
+            ].copy()
+
+            st.dataframe(
+                selected_approved_marks[
+                    [
+                        col for col in [
+                            "student_username",
+                            "student_name",
+                            "mark",
+                            "status",
+                            "approved_by",
+                            "approved_at"
+                        ]
+                        if col in selected_approved_marks.columns
+                    ]
+                ],
+                use_container_width=True,
+                hide_index=True
+            )
+
+            reopening_reason = st.text_area(
+                "Reason for reopening approved marks (required)",
+                key="exams_reopening_reason"
+            )
+
+            if st.button(
+                "🔓 Reopen for Correction",
+                key="reopen_approved_marks"
+            ):
+
+                if not reopening_reason.strip():
+
+                    st.warning(
+                        "Please enter a reason before reopening."
+                    )
+
+                else:
+
+                    try:
+
+                        marks_client = get_school_privileged_client()
+
+                        result = (
+                            marks_client.table("marks")
+                            .update({
+                                "status": "rejected",
+                                "rejection_reason": (
+                                    "Approved submission reopened: "
+                                    + reopening_reason.strip()
+                                ),
+                                "reopened_by": st.session_state.username,
+                                "reopened_at": pd.Timestamp.now().isoformat(),
+                                "reopening_reason": reopening_reason.strip()
+                            })
+                            .eq(
+                                "class_name",
+                                selected_approved_group[0]
+                            )
+                            .eq(
+                                "subject_name",
+                                selected_approved_group[1]
+                            )
+                            .eq(
+                                "term",
+                                selected_approved_group[2]
+                            )
+                            .eq(
+                                "submitted_by",
+                                selected_approved_group[3]
+                            )
+                            .eq("status", "approved")
+                            .select("id")
+                            .execute()
+                        )
+
+                        if result.data:
+
+                            st.success(
+                                f"Reopened {len(result.data)} approved marks "
+                                "for correction."
+                            )
+
+                            st.rerun()
+
+                        else:
+
+                            st.warning(
+                                "No approved marks were reopened. "
+                                "They may have already changed status."
+                            )
+
+                    except Exception as e:
+
+                        st.error(
+                            f"Reopening approved submission failed: {e}"
+                        )
+
+        else:
+
+            st.info(
+                "There are currently no approved submissions available to reopen."
+            )
 
 
         # ---------------------------------------------
