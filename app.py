@@ -6620,6 +6620,35 @@ if page == "Dashboard":
                     try:
 
                         marks_client = get_school_privileged_client()
+                                                # ---------------------------------------------
+                        # CAPTURE APPROVED MARKS BEFORE REOPENING
+                        # ---------------------------------------------
+
+                        before_reopen = (
+                            marks_client.table("marks")
+                            .select(
+                                "id, student_username, student_name, "
+                                "class_name, subject_name, term, mark, status"
+                            )
+                            .eq(
+                                "class_name",
+                                selected_approved_group[0]
+                            )
+                            .eq(
+                                "subject_name",
+                                selected_approved_group[1]
+                            )
+                            .eq(
+                                "term",
+                                selected_approved_group[2]
+                            )
+                            .eq(
+                                "submitted_by",
+                                selected_approved_group[3]
+                            )
+                            .eq("status", "approved")
+                            .execute()
+                        )
 
                         result = (
                             marks_client.table("marks")
@@ -6654,7 +6683,61 @@ if page == "Dashboard":
                             .execute()
                         )
 
-                        if result.data:
+                        
+                                                if result.data:
+
+                            # ---------------------------------------------
+                            # WRITE REOPENING EVENTS TO AUDIT LOG
+                            # ---------------------------------------------
+
+                            reopened_ids = {
+                                str(row["id"])
+                                for row in result.data
+                            }
+
+                            audit_rows = []
+
+                            for row in (before_reopen.data or []):
+
+                                if str(row["id"]) not in reopened_ids:
+                                    continue
+
+                                audit_rows.append({
+                                    "mark_id": str(row["id"]),
+                                    "student_username": row.get(
+                                        "student_username"
+                                    ),
+                                    "student_name": row.get(
+                                        "student_name"
+                                    ),
+                                    "class_name": row["class_name"],
+                                    "subject_name": row["subject_name"],
+                                    "term": row["term"],
+                                    "action": "reopened",
+                                    "old_mark": row.get("mark"),
+                                    "new_mark": row.get("mark"),
+                                    "old_status": "approved",
+                                    "new_status": "rejected",
+                                    "performed_by": (
+                                        st.session_state.username
+                                    ),
+                                    "reason": reopening_reason.strip()
+                                })
+
+                            if audit_rows:
+
+                                audit_result = (
+                                    marks_client.table(
+                                        "marks_audit_log"
+                                    )
+                                    .insert(audit_rows)
+                                    .execute()
+                                )
+
+                                st.success(
+                                    f"Recorded {len(audit_result.data or [])} "
+                                    "reopening events in the audit log."
+                                )
 
                             st.success(
                                 f"Reopened {len(result.data)} approved marks "
@@ -6663,6 +6746,12 @@ if page == "Dashboard":
 
                             st.rerun()
 
+                        else:
+
+                            st.warning(
+                                "No approved marks were reopened. "
+                                "They may have already changed status."
+                            )
                         else:
 
                             st.warning(
