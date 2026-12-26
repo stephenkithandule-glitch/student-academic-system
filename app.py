@@ -7554,6 +7554,67 @@ elif page == "Academic Results":
     st.markdown(
         f"**{selected_subject} — {selected_class} — {term.upper()}**"
     )
+        # --------------------------------------------------------
+    # DOWNLOAD CLASS-SUBJECT MARKS EXCEL TEMPLATE
+    # --------------------------------------------------------
+
+    st.markdown("### Excel Marks Entry")
+
+    st.caption(
+        "Download your class register, enter marks in Excel, "
+        "then upload it for validation and submission."
+    )
+
+    template_df = pd.DataFrame({
+        "Admission No.": class_df["admission_number"].astype(str),
+        "Student Name": class_df["student_name"].astype(str),
+        "Class": selected_class,
+        "Subject": selected_subject,
+        "Exam": term.upper(),
+        "Marks": ""
+    })
+
+    template_buffer = io.BytesIO()
+
+    with pd.ExcelWriter(
+        template_buffer,
+        engine="openpyxl"
+    ) as writer:
+
+        template_df.to_excel(
+            writer,
+            index=False,
+            sheet_name="Marks Entry"
+        )
+
+        worksheet = writer.sheets["Marks Entry"]
+
+        worksheet.freeze_panes = "A2"
+
+        worksheet.column_dimensions["A"].width = 18
+        worksheet.column_dimensions["B"].width = 30
+        worksheet.column_dimensions["C"].width = 20
+        worksheet.column_dimensions["D"].width = 20
+        worksheet.column_dimensions["E"].width = 15
+        worksheet.column_dimensions["F"].width = 15
+
+    template_buffer.seek(0)
+
+    st.download_button(
+        label="📥 Download Excel Marks Template",
+        data=template_buffer,
+        file_name=(
+            f"{selected_class}_{selected_subject}_{term.upper()}"
+            .replace(" ", "_")
+            + ".xlsx"
+        ),
+        mime=(
+            "application/vnd.openxmlformats-officedocument."
+            "spreadsheetml.sheet"
+        ),
+        use_container_width=True,
+        key=f"download_marks_template_{selected_class}_{selected_subject}_{term}"
+    )
 
     # --------------------------------------------------------
     # RETRIEVE EXISTING MARKS
