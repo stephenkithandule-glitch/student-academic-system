@@ -7038,7 +7038,7 @@ if page == "Dashboard":
             </div>
             """, unsafe_allow_html=True)
 
-                with col3:
+        with col3:
             st.markdown(f"""
             <div class="kpi-card kpi-red">
                 <div class="kpi-label">Pending Marks</div>
