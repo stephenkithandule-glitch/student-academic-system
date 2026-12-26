@@ -7273,6 +7273,32 @@ elif page == "Academic Results":
     # IDENTIFY TEACHER AND LOAD TIMETABLE ASSIGNMENTS
     # --------------------------------------------------------
     if st.session_state.user_role == "teacher":
+                # --------------------------------------------------------
+        # LOAD CLASS TEACHER RESPONSIBILITY FROM USERS TABLE
+        # --------------------------------------------------------
+        try:
+            user_record = (
+                supabase.table("users")
+                .select("teacher_type, assigned_class")
+                .eq("username", st.session_state.username)
+                .execute()
+                .data or []
+            )
+
+            if user_record:
+                teacher_type = str(
+                    user_record[0].get("teacher_type") or ""
+                ).strip().lower()
+
+                is_class_teacher = teacher_type == "class_teacher"
+
+                assigned_class = str(
+                    user_record[0].get("assigned_class") or ""
+                ).strip()
+
+        except Exception as e:
+            st.error(f"Could not load class teacher details: {e}")
+            st.stop()
 
         teacher_name = st.session_state.get("student_name", "")
 
