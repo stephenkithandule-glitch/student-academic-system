@@ -6981,6 +6981,7 @@ if page == "Dashboard":
 
         teacher_marks = []
                 # --- VERIFY APPROVED MARKS IN DATABASE ---
+        marks_client = get_school_privileged_client()
 
         try:
             approved_records = (
