@@ -5177,6 +5177,19 @@ def login_screen():
                     result = _school_client.table("users").select("*").eq("username", username).execute()
                     
                     if result.data:
+                        check = (
+                            marks_client.table("marks")
+                            .select("student_username, student_name, mark, status")
+                            .eq("class_name", selected_group[0])
+                            .eq("subject_name", selected_group[1])
+                            .eq("term", selected_group[2])
+                            .eq("submitted_by", selected_group[3])
+                            .eq("status", "rejected")
+                            .execute()
+                        )
+                        
+                        st.write("DEBUG: Marks immediately after rejection")
+                        st.dataframe(pd.DataFrame(check.data))
                         st.success("✅ DEBUG: Found user in NEW ERP table!")
                         user_record = result.data[0]
                         
@@ -5980,7 +5993,7 @@ if page == "Dashboard":
     # ============================================================
     # ADMIN / PRINCIPAL DASHBOARD
     # ============================================================
-    if st.session_state.user_role != "teacher":
+    if st.session_state.user_role in ["admin", "principal"]:
 
         # --- Switch to Teacher button (if admin also teaches) ---
         if is_also_teacher:
@@ -6182,6 +6195,635 @@ if page == "Dashboard":
                 st.rerun()
 
         st.stop()
+            # ============================================================
+    # EXAMS OFFICER DASHBOARD
+    # ============================================================
+    if st.session_state.user_role == "exams":
+
+        st.title("📝 Exams Officer Dashboard")
+        st.caption(
+            "Examination Management • Marks Review • Academic Results"
+        )
+
+        # ---------------------------------------------
+        # LOAD MARKS FROM DATABASE
+        # ---------------------------------------------
+        try:
+            marks_client = get_school_privileged_client()
+
+            marks_data = (
+                marks_client.table("marks")
+                .select("*")
+                .execute()
+                .data or []
+            )
+
+            marks_df = pd.DataFrame(marks_data)
+
+        except Exception as e:
+            st.error(f"Could not load examination records: {e}")
+            marks_df = pd.DataFrame()
+
+        # ---------------------------------------------
+        # PREPARE EXAMINATION STATISTICS
+        # ---------------------------------------------
+        if not marks_df.empty:
+
+            if "is_voided" in marks_df.columns:
+                marks_df = marks_df[
+                    marks_df["is_voided"].fillna(False) == False
+                ]
+
+            status_col = marks_df["status"].fillna("").str.lower()
+
+            pending_df = marks_df[status_col == "submitted"]
+            approved_df = marks_df[status_col == "approved"]
+            draft_df = marks_df[status_col == "draft"]
+
+            rejected_df = marks_df[
+                (status_col == "rejected") |
+                (marks_df.get(
+                    "rejection_reason",
+                    pd.Series("", index=marks_df.index)
+                ).fillna("").astype(str).str.strip() != "")
+            ]
+
+            pending_count = len(pending_df)
+            approved_count = len(approved_df)
+            rejected_count = len(rejected_df)
+            draft_count = len(draft_df)
+
+        else:
+            pending_df = pd.DataFrame()
+            approved_df = pd.DataFrame()
+            rejected_df = pd.DataFrame()
+
+            pending_count = 0
+            approved_count = 0
+            rejected_count = 0
+            draft_count = 0
+
+        # ---------------------------------------------
+        # KPI CARDS
+        # ---------------------------------------------
+        col1, col2, col3, col4 = st.columns(4)
+
+        col1.metric(
+            "⏳ Pending Review",
+            pending_count
+        )
+
+        col2.metric(
+            "✅ Approved Marks",
+            approved_count
+        )
+
+        col3.metric(
+            "↩️ Rejected / Returned",
+            rejected_count
+        )
+
+        col4.metric(
+            "📝 Teacher Drafts",
+            draft_count
+        )
+
+        st.markdown("---")
+
+        
+        # ---------------------------------------------
+        # PENDING MARKS REVIEW
+        # ---------------------------------------------
+        st.subheader("📋 Pending Marks Submissions")
+
+        if not pending_df.empty:
+
+            submission_groups = (
+                pending_df.groupby(
+                    [
+                        "class_name",
+                        "subject_name",
+                        "term",
+                        "submitted_by"
+                    ],
+                    dropna=False
+                )
+                .size()
+                .reset_index(name="Students")
+            )
+
+            st.dataframe(
+                submission_groups.rename(columns={
+                    "class_name": "Class",
+                    "subject_name": "Subject",
+                    "term": "Term",
+                    "submitted_by": "Submitted By",
+                    "Students": "Student Entries"
+                }),
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.markdown("---")
+            st.subheader("🔍 Review Individual Submission")
+
+            group_options = [
+                (
+                    row["class_name"],
+                    row["subject_name"],
+                    row["term"],
+                    row["submitted_by"]
+                )
+                for _, row in submission_groups.iterrows()
+            ]
+
+            selected_group = st.selectbox(
+                "Select submission to review",
+                group_options,
+                format_func=lambda x: (
+                    f"{x[0]} | {x[1]} | {x[2]} | Teacher: {x[3]}"
+                ),
+                key="exams_review_submission"
+            )
+
+            selected_marks = pending_df[
+                (pending_df["class_name"] == selected_group[0]) &
+                (pending_df["subject_name"] == selected_group[1]) &
+                (pending_df["term"] == selected_group[2]) &
+                (pending_df["submitted_by"] == selected_group[3])
+            ].copy()
+
+            st.write(
+                f"**Class:** {selected_group[0]}  \n"
+                f"**Subject:** {selected_group[1]}  \n"
+                f"**Term:** {selected_group[2]}  \n"
+                f"**Submitted By:** {selected_group[3]}"
+            )
+
+            review_columns = [
+                col for col in [
+                    "student_username",
+                    "student_name",
+                    "mark",
+                    "status",
+                    "submitted_at"
+                ]
+                if col in selected_marks.columns
+            ]
+
+            st.dataframe(
+                selected_marks[review_columns],
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.markdown("---")
+
+            st.subheader("⚖️ Submission Decision")
+
+            rejection_reason = st.text_area(
+                "Reason for returning submission (required for rejection)",
+                key="exams_rejection_reason"
+            )
+
+            approve_col, reject_col = st.columns(2)
+
+            with approve_col:
+
+                if st.button(
+                    "✅ Approve Submission",
+                    type="primary",
+                    key="approve_marks_submission"
+                ):
+
+                    try:
+                        marks_client = get_school_privileged_client()
+
+                        result = (
+                            marks_client.table("marks")
+                            .update({
+                                "status": "approved",
+                                "approved_by": st.session_state.username,
+                                "approved_at": pd.Timestamp.now().isoformat(),
+                                "rejection_reason": None
+                            })
+                            .eq("class_name", selected_group[0])
+                            .eq("subject_name", selected_group[1])
+                            .eq("term", selected_group[2])
+                            .eq("submitted_by", selected_group[3])
+                            .eq("status", "submitted")
+                            .select("id")
+                            .execute()
+                        )
+
+                        if result.data:
+                            st.success(
+                                f"Approved {len(result.data)} student marks successfully."
+                            )
+                            st.rerun()
+                        else:
+                            st.warning(
+                                "No pending submitted marks were updated. "
+                                "They may already have been reviewed."
+                            )
+
+                    except Exception as e:
+                        st.error(f"Approval failed: {e}")
+
+            with reject_col:
+
+                if st.button(
+                    "↩️ Return for Correction",
+                    key="reject_marks_submission"
+                ):
+
+                    
+                    if not rejection_reason.strip():
+
+                        st.warning(
+                            "Please enter a reason before returning the submission."
+                        )
+
+                    else:
+
+                        try:
+                            marks_client = get_school_privileged_client()
+
+                            before_return = (
+                                marks_client.table("marks")
+                                .select(
+                                    "id, student_username, student_name, mark, status"
+                                )
+                                .eq("class_name", selected_group[0])
+                                .eq("subject_name", selected_group[1])
+                                .eq("term", selected_group[2])
+                                .eq("submitted_by", selected_group[3])
+                                .eq("status", "submitted")
+                                .execute()
+                            )
+
+                            st.write("MARKS BEFORE REJECTION")
+                            st.dataframe(
+                                pd.DataFrame(before_return.data)
+                            )
+
+                            result = (
+                                marks_client.table("marks")
+                                .update({
+                                    "status": "rejected",
+                                    "rejection_reason": rejection_reason.strip()
+                                })
+                                .eq("class_name", selected_group[0])
+                                .eq("subject_name", selected_group[1])
+                                .eq("term", selected_group[2])
+                                .eq("submitted_by", selected_group[3])
+                                .eq("status", "submitted")
+                                .select("id")
+                                .execute()
+                            )
+                            
+                            returned_ids = [
+                                row["id"]
+                                for row in (before_return.data or [])
+                            ]
+
+                            if returned_ids:
+                                returned_ids = [
+                                row["id"]
+                                for row in (before_return.data or [])
+                            ]
+                            
+                            if returned_ids:
+                                after_return = (
+                                    marks_client.table("marks")
+                                    .select(
+                                        "id, student_username, student_name, mark, status"
+                                    )
+                                    .in_("id", returned_ids)
+                                    .execute()
+                                )
+                            
+                                st.write("BEFORE REJECTION")
+                                st.dataframe(pd.DataFrame(before_return.data))
+                            
+                                st.write("AFTER REJECTION - SAME RECORD IDS")
+                                st.dataframe(pd.DataFrame(after_return.data))
+
+                            if result.data:
+                                st.success(
+                                    f"Returned {len(result.data)} marks for correction."
+                                )
+                                # Temporarily omit st.rerun() for inspection
+                            else:
+                                st.warning(
+                                    "No pending submitted marks were updated."
+                                )
+
+                        except Exception as e:
+                            st.error(f"Returning submission failed: {e}")
+
+
+            st.info(
+                "Review the individual student marks before approving "
+                "or returning the submission."
+            )
+
+        else:
+            st.success(
+                "No marks submissions are currently awaiting review."
+            )
+                    # ---------------------------------------------
+        # REOPEN APPROVED SUBMISSIONS
+        # ---------------------------------------------
+
+        st.markdown("---")
+        st.subheader("🔓 Reopen Approved Submission")
+
+        if not approved_df.empty:
+
+            approved_groups = (
+                approved_df.groupby(
+                    [
+                        "class_name",
+                        "subject_name",
+                        "term",
+                        "submitted_by"
+                    ],
+                    dropna=False
+                )
+                .size()
+                .reset_index(name="Students")
+            )
+
+            approved_options = [
+                (
+                    row["class_name"],
+                    row["subject_name"],
+                    row["term"],
+                    row["submitted_by"]
+                )
+                for _, row in approved_groups.iterrows()
+            ]
+
+            selected_approved_group = st.selectbox(
+                "Select approved submission to reopen",
+                approved_options,
+                format_func=lambda x: (
+                    f"{x[0]} | {x[1]} | {x[2]} | Teacher: {x[3]}"
+                ),
+                key="exams_reopen_approved_submission"
+            )
+
+            selected_approved_marks = approved_df[
+                (approved_df["class_name"] == selected_approved_group[0]) &
+                (approved_df["subject_name"] == selected_approved_group[1]) &
+                (approved_df["term"] == selected_approved_group[2]) &
+                (approved_df["submitted_by"] == selected_approved_group[3])
+            ].copy()
+
+            st.dataframe(
+                selected_approved_marks[
+                    [
+                        col for col in [
+                            "student_username",
+                            "student_name",
+                            "mark",
+                            "status",
+                            "approved_by",
+                            "approved_at"
+                        ]
+                        if col in selected_approved_marks.columns
+                    ]
+                ],
+                use_container_width=True,
+                hide_index=True
+            )
+
+            reopening_reason = st.text_area(
+                "Reason for reopening approved marks (required)",
+                key="exams_reopening_reason"
+            )
+
+            if st.button(
+                "🔓 Reopen for Correction",
+                key="reopen_approved_marks"
+            ):
+
+                if not reopening_reason.strip():
+
+                    st.warning(
+                        "Please enter a reason before reopening."
+                    )
+
+                else:
+
+                    try:
+
+                        marks_client = get_school_privileged_client()
+                                                # ---------------------------------------------
+                        # CAPTURE APPROVED MARKS BEFORE REOPENING
+                        # ---------------------------------------------
+
+                        before_reopen = (
+                            marks_client.table("marks")
+                            .select(
+                                "id, student_username, student_name, "
+                                "class_name, subject_name, term, mark, status"
+                            )
+                            .eq(
+                                "class_name",
+                                selected_approved_group[0]
+                            )
+                            .eq(
+                                "subject_name",
+                                selected_approved_group[1]
+                            )
+                            .eq(
+                                "term",
+                                selected_approved_group[2]
+                            )
+                            .eq(
+                                "submitted_by",
+                                selected_approved_group[3]
+                            )
+                            .eq("status", "approved")
+                            .execute()
+                        )
+
+                        result = (
+                            marks_client.table("marks")
+                            .update({
+                                "status": "rejected",
+                                "rejection_reason": (
+                                    "Approved submission reopened: "
+                                    + reopening_reason.strip()
+                                ),
+                                "reopened_by": st.session_state.username,
+                                "reopened_at": pd.Timestamp.now().isoformat(),
+                                "reopening_reason": reopening_reason.strip()
+                            })
+                            .eq(
+                                "class_name",
+                                selected_approved_group[0]
+                            )
+                            .eq(
+                                "subject_name",
+                                selected_approved_group[1]
+                            )
+                            .eq(
+                                "term",
+                                selected_approved_group[2]
+                            )
+                            .eq(
+                                "submitted_by",
+                                selected_approved_group[3]
+                            )
+                            .eq("status", "approved")
+                            .select("id")
+                            .execute()
+                        )
+
+                        
+                        if result.data:
+
+                            # ---------------------------------------------
+                            # WRITE REOPENING EVENTS TO AUDIT LOG
+                            # ---------------------------------------------
+
+                            reopened_ids = {
+                                str(row["id"])
+                                for row in result.data
+                            }
+
+                            audit_rows = []
+
+                            for row in (before_reopen.data or []):
+
+                                if str(row["id"]) not in reopened_ids:
+                                    continue
+
+                                audit_rows.append({
+                                    "mark_id": str(row["id"]),
+                                    "student_username": row.get(
+                                        "student_username"
+                                    ),
+                                    "student_name": row.get(
+                                        "student_name"
+                                    ),
+                                    "class_name": row["class_name"],
+                                    "subject_name": row["subject_name"],
+                                    "term": row["term"],
+                                    "action": "reopened",
+                                    "old_mark": row.get("mark"),
+                                    "new_mark": row.get("mark"),
+                                    "old_status": "approved",
+                                    "new_status": "rejected",
+                                    "performed_by": (
+                                        st.session_state.username
+                                    ),
+                                    "reason": reopening_reason.strip()
+                                })
+
+                            if audit_rows:
+
+                                audit_result = (
+                                    marks_client.table(
+                                        "marks_audit_log"
+                                    )
+                                    .insert(audit_rows)
+                                    .execute()
+                                )
+
+                                st.success(
+                                    f"Recorded {len(audit_result.data or [])} "
+                                    "reopening events in the audit log."
+                                )
+
+                            st.success(
+                                f"Reopened {len(result.data)} approved marks "
+                                "for correction."
+                            )
+
+                            st.rerun()
+
+                        else:
+
+                            st.warning(
+                                "No approved marks were reopened. "
+                                "They may have already changed status."
+                            )
+                        
+
+                    except Exception as e:
+
+                        st.error(
+                            f"Reopening approved submission failed: {e}"
+                        )
+
+        else:
+
+            st.info(
+                "There are currently no approved submissions available to reopen."
+            )
+
+
+        # ---------------------------------------------
+        # APPROVED MARKS OVERVIEW
+        # ---------------------------------------------
+        st.markdown("---")
+        st.subheader("📊 Approved Marks Overview")
+
+        if not approved_df.empty:
+
+            approved_summary = (
+                approved_df.groupby(
+                    ["class_name", "subject_name", "term"],
+                    dropna=False
+                )
+                .size()
+                .reset_index(name="Approved Students")
+            )
+
+            st.dataframe(
+                approved_summary,
+                use_container_width=True,
+                hide_index=True
+            )
+
+        else:
+            st.info("No approved marks records found yet.")
+
+        # ---------------------------------------------
+        # REJECTED / RETURNED MARKS
+        # ---------------------------------------------
+        st.markdown("---")
+        st.subheader("↩️ Returned Marks for Correction")
+
+        if not rejected_df.empty:
+
+            rejection_columns = [
+                col for col in [
+                    "class_name",
+                    "subject_name",
+                    "term",
+                    "student_name",
+                    "student_username",
+                    "rejection_reason",
+                    "submitted_by"
+                ]
+                if col in rejected_df.columns
+            ]
+
+            st.dataframe(
+                rejected_df[rejection_columns],
+                use_container_width=True,
+                hide_index=True
+            )
+
+        else:
+            st.success("No rejected or returned marks records.")
+
+        st.stop()
 
     
     # ============================================================
@@ -6236,55 +6878,511 @@ if page == "Dashboard":
             </div>
         </div>
         """, unsafe_allow_html=True)
+                # ---------------------------------------------
+        # LOAD LIVE TEACHER ASSIGNMENTS AND STUDENTS
+        # ---------------------------------------------
+
+        teacher_username = str(
+            st.session_state.get("username", "")
+        ).strip()
+
+        teacher_classes = []
+        teacher_subjects = []
+        teacher_students = []
+
+        try:
+
+            # 1. Find the logged-in teacher's account
+            teacher_account = (
+                supabase.table("users")
+                .select("teacher_code, student_name")
+                .eq("username", teacher_username)
+                .execute()
+                .data or []
+            )
+
+            teacher_code = (
+                teacher_account[0].get("teacher_code")
+                if teacher_account else None
+            )
+
+            if teacher_code:
+
+                # 2. Link teacher account to timetable profile
+                timetable_profile = (
+                    supabase.table("tt_teachers")
+                    .select("id")
+                    .eq("teacher_code", teacher_code)
+                    .execute()
+                    .data or []
+                )
+
+                if timetable_profile:
+
+                    timetable_teacher_id = timetable_profile[0]["id"]
+
+                    # 3. Load actual class and subject allocations
+                    teacher_assignments = (
+                        supabase.table("tt_class_teacher")
+                        .select("class_name, subject_name")
+                        .eq("teacher_id", timetable_teacher_id)
+                        .execute()
+                        .data or []
+                    )
+
+                    teacher_classes = sorted({
+                        row["class_name"]
+                        for row in teacher_assignments
+                        if row.get("class_name")
+                    })
+
+                    teacher_subjects = sorted({
+                        row["subject_name"]
+                        for row in teacher_assignments
+                        if row.get("subject_name")
+                    })
+                                        
+                    # 4. Load students belonging to assigned classes
+                    student_records = []
+
+                    for class_name in teacher_classes:
+
+                        class_students = (
+                            supabase.table("students")
+                            .select(
+                                "id, username, student_full_name, class_name"
+                            )
+                            .eq("class_name", class_name)
+                            .execute()
+                            .data or []
+                        )
+
+                        student_records.extend(class_students)
+
+                    # 5. Remove duplicates using student record ID
+                    unique_students = {
+                        str(student["id"]): student
+                        for student in student_records
+                        if student.get("id")
+                    }
+
+                    teacher_students = list(
+                        unique_students.values()
+                    )
+
+        except Exception as e:
+
+            st.error(
+                f"Could not load teacher assignments: {e}"
+            )
+                    # ---------------------------------------------
+        # LOAD LIVE TEACHER MARKS STATUS COUNTS
+        # ---------------------------------------------
+
+        teacher_marks = []
+                
+        # --- LOAD APPROVED MARKS FOR SUBJECT PERFORMANCE ---
+
+        marks_client = get_school_privileged_client()
+
+        try:
+            approved_records = (
+                marks_client.table("marks")
+                .select(
+                    "id, status, mark, subject_name, class_name, term, submitted_by, is_voided"
+                )
+                .eq("status", "approved")
+                .execute()
+                .data or []
+            )
+
+        except Exception as e:
+            st.error(
+                f"Could not load approved marks: {e}"
+            )
+            approved_records = []
+
+
+        try:
+            marks_client = get_school_privileged_client()
+
+            teacher_marks = (
+                marks_client.table("marks")
+                .select("id, status, mark, subject_name")
+                .eq("submitted_by", teacher_username)
+                .execute()
+                .data or []
+            )
+
+        except Exception as e:
+            st.error(
+                f"Could not load teacher marks status: {e}"
+            )
+
+        draft_count = sum(
+            1 for row in teacher_marks
+            if str(row.get("status", "")).lower() == "draft"
+        )
+
+        returned_count = sum(
+            1 for row in teacher_marks
+            if str(row.get("status", "")).lower() == "rejected"
+        )
+
+        submitted_count = sum(
+            1 for row in teacher_marks
+            if str(row.get("status", "")).lower() == "submitted"
+        )
+
+        pending_teacher_marks = draft_count + returned_count
+                        
+        # --- LIVE TERM-BASED SUBJECT PERFORMANCE ---
+
+        # Build actual teacher class-subject allocations
+        teacher_allocation_pairs = {
+            (
+                str(row.get("class_name", "")).strip().lower(),
+                str(row.get("subject_name", "")).strip().lower()
+            )
+            for row in teacher_assignments
+            if row.get("class_name")
+            and row.get("subject_name")
+            and str(row.get("subject_name")).strip().upper() != "FREE"
+        }
+
+        # Collect approved, non-voided marks for this teacher's allocations
+        teacher_approved_rows = []
+
+        for row in approved_records:
+
+            class_subject_pair = (
+                str(row.get("class_name", "")).strip().lower(),
+                str(row.get("subject_name", "")).strip().lower()
+            )
+
+            term_code = str(row.get("term", "")).strip().lower()
+
+            is_voided = str(
+                row.get("is_voided", False)
+            ).strip().lower() in ("true", "1", "yes")
+
+            if (
+                class_subject_pair in teacher_allocation_pairs
+                and not is_voided
+                and len(term_code) >= 2
+                and term_code[-2] == "t"
+                and row.get("mark") is not None
+            ):
+                try:
+                    approved_row = row.copy()
+                    approved_row["mark"] = float(row["mark"])
+                    approved_row["term_group"] = term_code[-2:]
+                    teacher_approved_rows.append(approved_row)
+
+                except (ValueError, TypeError):
+                    pass
+
+        # Identify available examination terms
+        available_terms = sorted(
+            {
+                row["term_group"]
+                for row in teacher_approved_rows
+            },
+            key=lambda term: int(term[1:])
+        )
+
+        # Select the term to analyse
+        if available_terms:
+
+            selected_term = st.selectbox(
+                "Select examination term for subject performance",
+                available_terms,
+                format_func=lambda term: f"Term {term[1:]}",
+                key="teacher_subject_performance_term"
+            )
+
+            selected_term_rows = [
+                row for row in teacher_approved_rows
+                if row["term_group"] == selected_term
+            ]
+
+        else:
+
+            selected_term = None
+            selected_term_rows = []
+
+        # Calculate overall mean for the selected term
+        if selected_term_rows:
+
+            subject_mean = (
+                sum(row["mark"] for row in selected_term_rows)
+                / len(selected_term_rows)
+            )
+
+        else:
+
+            subject_mean = 0
+
+        # Prepare subject-by-subject performance
+        subject_summary_rows = []
+
+        for subject in sorted({
+            row["subject_name"]
+            for row in selected_term_rows
+        }):
+
+            subject_marks = [
+                row["mark"]
+                for row in selected_term_rows
+                if row["subject_name"] == subject
+            ]
+
+            subject_summary_rows.append({
+                "Subject": subject,
+                "Approved Entries": len(subject_marks),
+                "Mean (%)": round(
+                    sum(subject_marks) / len(subject_marks), 2
+                )
+            })
+
+        subject_summary_df = pd.DataFrame(subject_summary_rows)
+
+        # Prepare class-by-class performance
+        class_summary_rows = []
+
+        for class_name, subject in sorted({
+            (row["class_name"], row["subject_name"])
+            for row in selected_term_rows
+        }):
+
+            class_marks = [
+                row["mark"]
+                for row in selected_term_rows
+                if row["class_name"] == class_name
+                and row["subject_name"] == subject
+            ]
+
+            class_summary_rows.append({
+                "Class": class_name,
+                "Subject": subject,
+                "Approved Entries": len(class_marks),
+                "Mean (%)": round(
+                    sum(class_marks) / len(class_marks), 2
+                )
+            })
+
+        class_summary_df = pd.DataFrame(class_summary_rows)
+
 
         # --- TEACHER KPI CARDS ---
         col1, col2, col3, col4 = st.columns(4)
 
         with col1:
-            st.markdown("""
+            class_summary = ", ".join(teacher_classes)
+
+            st.markdown(f"""
             <div class="kpi-card kpi-green">
                 <div class="kpi-label">My Classes</div>
-                <div class="kpi-value">3</div>
-                <div class="kpi-delta">Form 1 East, Form 2 West, Form 3 South</div>
+                <div class="kpi-value">{len(teacher_classes)}</div>
+                <div class="kpi-delta">{class_summary or 'No classes assigned'}</div>
             </div>
             """, unsafe_allow_html=True)
 
         with col2:
-            st.markdown("""
+            st.markdown(f"""
             <div class="kpi-card kpi-blue">
                 <div class="kpi-label">My Students</div>
-                <div class="kpi-value">120</div>
-                <div class="kpi-delta">Across my classes</div>
+                <div class="kpi-value">{len(teacher_students)}</div>
+                <div class="kpi-delta">Unique students across my classes</div>
             </div>
             """, unsafe_allow_html=True)
 
         with col3:
-            st.markdown("""
+            st.markdown(f"""
             <div class="kpi-card kpi-red">
                 <div class="kpi-label">Pending Marks</div>
-                <div class="kpi-value">2</div>
-                <div class="kpi-delta">Needs attention</div>
+                <div class="kpi-value">{pending_teacher_marks}</div>
+                <div class="kpi-delta">
+                    {draft_count} drafts · {returned_count} returned
+                </div>
             </div>
             """, unsafe_allow_html=True)
 
         with col4:
-            st.markdown("""
+            st.markdown(f"""
             <div class="kpi-card kpi-purple">
-                <div class="kpi-label">My Subject Mean</div>
-                <div class="kpi-value">72.4%</div>
-                <div class="kpi-delta">▲ Maths average</div>
+                <div class="kpi-label">Selected Term Mean</div>
+                <div class="kpi-value">{subject_mean:.1f}%</div>
+                <div class="kpi-delta">Approved marks average</div>
             </div>
             """, unsafe_allow_html=True)
 
         st.markdown("<br>", unsafe_allow_html=True)
+        
+        # ---------------------------------------------
+        # TEACHER SUBJECT PERFORMANCE
+        # ---------------------------------------------
+
+        st.markdown("---")
+        st.subheader("📊 My Subject Performance")
+
+        if not selected_term_rows:
+
+            st.info(
+                "No approved marks are available for your "
+                "allocated subjects in this examination term."
+            )
+
+        else:
+
+            st.markdown("#### Subject Summary")
+
+            st.dataframe(
+                subject_summary_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.markdown("#### Class-by-Class Performance")
+
+            st.dataframe(
+                class_summary_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
 
         # --- TEACHER ALERTS ---
-        st.markdown("""
-        <div style="background-color: #FEE2E2; border-left: 6px solid #EF4444; padding: 16px; border-radius: 8px; color: #991B1B; margin-bottom: 20px;">
-            <div style="font-weight: bold; font-size: 16px; margin-bottom: 10px;">⚠️ ACTION REQUIRED</div>
-            <div style="font-size: 14px;">🔴 You have 2 classes pending marks submission.</div>
-        </div>
-        """, unsafe_allow_html=True)
+        
+        # --- LIVE TEACHER ALERTS ---
+
+        if pending_teacher_marks > 0:
+
+            alert_messages = []
+
+            if returned_count > 0:
+                alert_messages.append(
+                    f"🔴 {returned_count} marks returned for correction."
+                )
+
+            if draft_count > 0:
+                alert_messages.append(
+                    f"🟡 {draft_count} draft marks awaiting submission."
+                )
+
+            alert_text = " ".join(alert_messages)
+
+            st.warning(
+                f"⚠️ ACTION REQUIRED\n\n{alert_text}"
+            )
+
+        else:
+
+            st.success(
+                "✅ No marks currently require your action."
+            )
+
+        
+        # ---------------------------------------------
+        # RETURNED MARKS FOR CORRECTION
+        # ---------------------------------------------
+        st.markdown("---")
+        st.subheader("↩️ Returned Marks for Correction")
+
+        teacher_username = str(
+            st.session_state.get("username", "")
+        ).strip()
+
+        try:
+            marks_client = get_school_privileged_client()
+
+            returned_marks = (
+                marks_client.table("marks")
+                .select(
+                    "id, class_name, subject_name, term, "
+                    "student_name, student_username, mark, "
+                    "rejection_reason, submitted_by"
+                )
+                .eq("submitted_by", teacher_username)
+                .eq("status", "rejected")
+                .execute()
+                .data or []
+            )
+
+            returned_df = pd.DataFrame(returned_marks)
+
+            if not returned_df.empty:
+
+                st.warning(
+                    f"You have {len(returned_df)} student marks "
+                    "returned by the Exams Officer for correction."
+                )
+
+                returned_summary = (
+                    returned_df.groupby(
+                        [
+                            "class_name",
+                            "subject_name",
+                            "term"
+                        ],
+                        dropna=False
+                    )
+                    .size()
+                    .reset_index(name="Returned Students")
+                )
+
+                st.dataframe(
+                    returned_summary.rename(columns={
+                        "class_name": "Class",
+                        "subject_name": "Subject",
+                        "term": "Term"
+                    }),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                st.markdown("### 📝 Correction Details")
+
+                for _, returned_record in returned_df.iterrows():
+
+                    with st.expander(
+                        f"{returned_record.get('class_name', '')} | "
+                        f"{returned_record.get('subject_name', '')} | "
+                        f"{returned_record.get('student_name', '')}"
+                    ):
+
+                        st.write(
+                            f"**Term:** {returned_record.get('term', '')}"
+                        )
+
+                        st.write(
+                            f"**Current Mark:** "
+                            f"{returned_record.get('mark', '')}"
+                        )
+
+                        st.error(
+                            " **Exams Officer's Reason:**\n\n"
+                            f"{returned_record.get('rejection_reason') or 'No reason provided'}"
+                        )
+
+                if st.button(
+                    "📝 Open Academic Results to Correct Marks",
+                    type="primary",
+                    use_container_width=True
+                ):
+                    st.query_params["go"] = "Academic Results"
+                    st.rerun()
+
+            else:
+                st.success(
+                    "No marks have been returned to you for correction."
+                )
+
+        except Exception as e:
+            st.error(
+                f"Could not load returned marks: {e}"
+            )
+
 
         # --- TEACHER QUICK ACTIONS ---
         st.markdown("#### ⚡ Quick Actions")
@@ -6763,6 +7861,32 @@ elif page == "Academic Results":
     # IDENTIFY TEACHER AND LOAD TIMETABLE ASSIGNMENTS
     # --------------------------------------------------------
     if st.session_state.user_role == "teacher":
+                # --------------------------------------------------------
+        # LOAD CLASS TEACHER RESPONSIBILITY FROM USERS TABLE
+        # --------------------------------------------------------
+        try:
+            user_record = (
+                supabase.table("users")
+                .select("teacher_type, assigned_class")
+                .eq("username", st.session_state.username)
+                .execute()
+                .data or []
+            )
+
+            if user_record:
+                teacher_type = str(
+                    user_record[0].get("teacher_type") or ""
+                ).strip().lower()
+
+                is_class_teacher = teacher_type == "class_teacher"
+
+                assigned_class = str(
+                    user_record[0].get("assigned_class") or ""
+                ).strip()
+
+        except Exception as e:
+            st.error(f"Could not load class teacher details: {e}")
+            st.stop()
 
         teacher_name = st.session_state.get("student_name", "")
 
@@ -7018,15 +8142,82 @@ elif page == "Academic Results":
     st.markdown(
         f"**{selected_subject} — {selected_class} — {term.upper()}**"
     )
+        # --------------------------------------------------------
+    # DOWNLOAD CLASS-SUBJECT MARKS EXCEL TEMPLATE
+    # --------------------------------------------------------
+
+    st.markdown("### Excel Marks Entry")
+
+    st.caption(
+        "Download your class register, enter marks in Excel, "
+        "then upload it for validation and submission."
+    )
+
+    template_df = pd.DataFrame({
+        "Admission No.": class_df["admission_number"].astype(str),
+        "Student Name": class_df["student_name"].astype(str),
+        "Class": selected_class,
+        "Subject": selected_subject,
+        "Exam": term.upper(),
+        "Marks": ""
+    })
+
+    template_buffer = io.BytesIO()
+
+    with pd.ExcelWriter(
+        template_buffer,
+        engine="openpyxl"
+    ) as writer:
+
+        template_df.to_excel(
+            writer,
+            index=False,
+            sheet_name="Marks Entry"
+        )
+
+        worksheet = writer.sheets["Marks Entry"]
+
+        worksheet.freeze_panes = "A2"
+
+        worksheet.column_dimensions["A"].width = 18
+        worksheet.column_dimensions["B"].width = 30
+        worksheet.column_dimensions["C"].width = 20
+        worksheet.column_dimensions["D"].width = 20
+        worksheet.column_dimensions["E"].width = 15
+        worksheet.column_dimensions["F"].width = 15
+
+    template_buffer.seek(0)
+
+    st.download_button(
+        label="📥 Download Excel Marks Template",
+        data=template_buffer,
+        file_name=(
+            f"{selected_class}_{selected_subject}_{term.upper()}"
+            .replace(" ", "_")
+            + ".xlsx"
+        ),
+        mime=(
+            "application/vnd.openxmlformats-officedocument."
+            "spreadsheetml.sheet"
+        ),
+        use_container_width=True,
+        key=f"download_marks_template_{selected_class}_{selected_subject}_{term}"
+    )
 
     # --------------------------------------------------------
     # RETRIEVE EXISTING MARKS
     # --------------------------------------------------------
+        # --------------------------------------------------------
+    # RETRIEVE EXISTING MARKS
+    # --------------------------------------------------------
+
     existing_marks = {}
 
     try:
+        marks_client = get_school_privileged_client()
+
         rows = (
-            supabase.table("marks")
+            marks_client.table("marks")
             .select("*")
             .eq("class_name", selected_class)
             .eq("subject_name", selected_subject)
@@ -7036,10 +8227,23 @@ elif page == "Academic Results":
         )
 
         for r in rows:
-            existing_marks[str(r["student_username"])] = r
+
+            adm_key = str(
+                r.get("student_username", "")
+            ).strip()
+
+            if adm_key.endswith(".0") and adm_key[:-2].isdigit():
+                adm_key = adm_key[:-2]
+
+            if adm_key:
+                existing_marks[adm_key] = r
 
     except Exception as e:
-        st.error(f"Could not retrieve existing marks: {e}")
+
+        st.error(
+            f"Could not retrieve existing marks: {e}"
+        )
+
         st.stop()
 
     # --------------------------------------------------------
@@ -7052,6 +8256,9 @@ elif page == "Academic Results":
 
     for _, srow in class_df.iterrows():
         adm = str(srow["admission_number"]).strip()
+
+        if adm.endswith(".0") and adm[:-2].isdigit():
+            adm = adm[:-2]
 
         previous = existing_marks.get(adm, {})
         current_mark = previous.get("mark")
@@ -7091,6 +8298,7 @@ elif page == "Academic Results":
     # --------------------------------------------------------
     # CONTINUOUS CLASS MARKS REGISTER
     # --------------------------------------------------------
+    register_status_key = "_".join(sorted(existing_statuses)) or "empty"
 
     edited_register = st.data_editor(
         register_df,
@@ -7112,18 +8320,223 @@ elif page == "Academic Results":
             "Marks": st.column_config.NumberColumn(
                 "Marks (out of 100)",
                 min_value=0,
-                max_value=100,
                 step=1,
                 format="%.0f"
             )
         },
-        key=f"marks_register_{selected_class}_{selected_subject}_{term}"
+        key=f"marks_register_{selected_class}_{selected_subject}_{term}_{register_status_key}"
     )
 
     marks_input = {
         str(row["Admission No."]): float(row["Marks"])
         for _, row in edited_register.iterrows()
     }
+        # --------------------------------------------------------
+    # EXCEL MARKS UPLOAD + VALIDATION
+    # --------------------------------------------------------
+
+    st.markdown("### 📤 Upload Completed Excel Register")
+
+    uploaded_excel = st.file_uploader(
+        "Upload the completed marks template (.xlsx)",
+        type=["xlsx"],
+        key=f"teacher_excel_upload_{selected_class}_{selected_subject}_{term}"
+    )
+
+    if uploaded_excel is not None:
+
+        try:
+            uploaded_excel.seek(0)
+
+            upload_df = pd.read_excel(
+                uploaded_excel,
+                sheet_name="Marks Entry"
+            )
+
+            required_columns = [
+                "Admission No.",
+                "Student Name",
+                "Class",
+                "Subject",
+                "Exam",
+                "Marks"
+            ]
+
+            missing_columns = [
+                col for col in required_columns
+                if col not in upload_df.columns
+            ]
+
+            if missing_columns:
+                st.error(
+                    "Invalid template. Missing columns: "
+                    + ", ".join(missing_columns)
+                )
+
+            else:
+
+                upload_errors = []
+
+                # Normalize admission numbers
+                def normalize_admission(value):
+
+                    if pd.isna(value):
+                        return ""
+
+                    value = str(value).strip()
+
+                    if value.endswith(".0") and value[:-2].isdigit():
+                        value = value[:-2]
+
+                    return value
+
+                upload_df["Admission No."] = (
+                    upload_df["Admission No."]
+                    .apply(normalize_admission)
+                )
+
+                # Expected students in the selected class
+                expected_admissions = set(
+                    class_df["admission_number"]
+                    .astype(str)
+                    .str.strip()
+                )
+
+                uploaded_admissions = set(
+                    upload_df["Admission No."]
+                )
+
+                # Check duplicate admission numbers
+                duplicates = upload_df[
+                    upload_df["Admission No."].duplicated(keep=False)
+                ]["Admission No."].unique().tolist()
+
+                if duplicates:
+                    upload_errors.append(
+                        "Duplicate admission numbers: "
+                        + ", ".join(duplicates)
+                    )
+
+                # Check students outside the selected class
+                unexpected = uploaded_admissions - expected_admissions
+
+                if unexpected:
+                    upload_errors.append(
+                        "Students not belonging to "
+                        f"{selected_class}: "
+                        + ", ".join(sorted(unexpected))
+                    )
+
+                # Check that the complete class register is included
+                missing_students = (
+                    expected_admissions - uploaded_admissions
+                )
+
+                if missing_students:
+                    upload_errors.append(
+                        "The template is missing students: "
+                        + ", ".join(sorted(missing_students))
+                    )
+
+                # Check exam/class/subject details
+                for _, upload_row in upload_df.iterrows():
+
+                    uploaded_class = str(
+                        upload_row["Class"]
+                    ).strip()
+
+                    uploaded_subject = str(
+                        upload_row["Subject"]
+                    ).strip()
+
+                    uploaded_exam = str(
+                        upload_row["Exam"]
+                    ).strip().upper()
+
+                    if uploaded_class != selected_class:
+                        upload_errors.append(
+                            f"Wrong class in template: {uploaded_class}"
+                        )
+                        break
+
+                    if uploaded_subject != selected_subject:
+                        upload_errors.append(
+                            f"Wrong subject in template: {uploaded_subject}"
+                        )
+                        break
+
+                    if uploaded_exam != term.upper():
+                        upload_errors.append(
+                            f"Wrong examination in template: {uploaded_exam}"
+                        )
+                        break
+
+                # Validate marks
+                imported_marks = {}
+
+                for _, upload_row in upload_df.iterrows():
+
+                    adm = upload_row["Admission No."]
+
+                    raw_mark = upload_row["Marks"]
+
+                    if pd.isna(raw_mark) or str(raw_mark).strip() == "":
+                        imported_marks[adm] = None
+                        continue
+
+                    try:
+                        mark_value = float(raw_mark)
+
+                        if not 0 <= mark_value <= 100:
+                            upload_errors.append(
+                                f"{adm}: Mark must be between 0 and 100."
+                            )
+                            continue
+
+                        imported_marks[adm] = mark_value
+
+                    except (TypeError, ValueError):
+                        upload_errors.append(
+                            f"{adm}: Invalid mark value."
+                        )
+
+                # Display errors or preview
+                if upload_errors:
+
+                    st.error(
+                        "Excel upload failed validation. "
+                        "Correct the following errors:"
+                    )
+
+                    for error in upload_errors:
+                        st.warning(error)
+
+                else:
+
+                    st.success(
+                        "Excel register validated successfully."
+                    )
+
+                    st.dataframe(
+                        upload_df,
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    st.info(
+                        "These uploaded marks will be used by the "
+                        "existing Save Draft and Submit for Approval "
+                        "buttons below."
+                    )
+
+                    # Use the uploaded marks in the existing workflow
+                    marks_input = imported_marks
+
+        except Exception as e:
+
+            st.error(
+                f"Could not read the Excel marks file: {e}"
+            )
 
         # --------------------------------------------------------
     # SAVE AND SUBMIT BUTTONS
@@ -7272,6 +8685,88 @@ elif page == "Academic Results":
         except Exception as e:
             st.error(f"Could not initialize secure marks client: {e}")
             return 0
+            
+        # --------------------------------------------------------
+        # 4B. SUBMISSION-WIDE MARKS VERIFICATION
+        # --------------------------------------------------------
+
+        if status_value == "submitted":
+
+            validation_errors = []
+
+            # Check for duplicate student admission numbers
+            if "admission_number" in class_df.columns:
+
+                class_admissions = (
+                    class_df["admission_number"]
+                    .astype(str)
+                    .str.strip()
+                )
+
+                duplicated_admissions = class_admissions[
+                    class_admissions.duplicated(keep=False)
+                ].unique().tolist()
+
+                if duplicated_admissions:
+                    validation_errors.append(
+                        "Duplicate students in class register: "
+                        + ", ".join(duplicated_admissions)
+                    )
+
+            # Check every student in the class register
+            for _, student_row in class_df.iterrows():
+
+                adm = str(
+                    student_row.get("admission_number", "")
+                ).strip()
+
+                if not adm:
+                    validation_errors.append(
+                        "A student has a missing admission number."
+                    )
+                    continue
+
+                if adm not in marks_input:
+                    validation_errors.append(
+                        f"{adm}: No mark was entered."
+                    )
+                    continue
+
+                value = marks_input[adm]
+
+                if value is None or pd.isna(value) or str(value).strip() == "":
+                    validation_errors.append(
+                        f"{adm}: Mark is missing."
+                    )
+                    continue
+
+                try:
+                    checked_mark = float(value)
+
+                    if not 0 <= checked_mark <= 100:
+                        validation_errors.append(
+                            f"{adm}: Mark {checked_mark} is outside "
+                            "the allowed range of 0–100."
+                        )
+
+                except (TypeError, ValueError):
+                    validation_errors.append(
+                        f"{adm}: Mark is not a valid number."
+                    )
+
+            # Stop the entire submission if any errors exist
+            if validation_errors:
+
+                st.error(
+                    "🚫 Submission blocked. Please correct these "
+                    "marks before submitting."
+                )
+
+                for error in validation_errors:
+                    st.warning(error)
+
+                return 0
+
 
         # 5. Save verified students
         for adm, value in marks_input.items():
