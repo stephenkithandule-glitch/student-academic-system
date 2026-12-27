@@ -6941,6 +6941,27 @@ if page == "Dashboard":
                         for row in teacher_assignments
                         if row.get("subject_name")
                     })
+                                        # TEMPORARY ASSIGNMENT VERIFICATION
+
+                    st.write("DEBUG - Teacher code:", teacher_code)
+
+                    st.write(
+                        "DEBUG - Assigned classes:",
+                        teacher_classes
+                    )
+
+                    st.write(
+                        "DEBUG - Assigned subjects:",
+                        teacher_subjects
+                    )
+
+                    st.write(
+                        "DEBUG - Full teaching allocations:"
+                    )
+
+                    st.dataframe(
+                        pd.DataFrame(teacher_assignments)
+                    )
 
                     # 4. Load students belonging to assigned classes
                     student_records = []
