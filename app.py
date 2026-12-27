@@ -7008,7 +7008,7 @@ if page == "Dashboard":
             approved_records = (
                 marks_client.table("marks")
                 .select(
-                    "id, status, mark, subject_name, class_name, term, submitted_by"
+                    "id, status, mark, subject_name, class_name, term, submitted_by, is_voided"
                 )
                 .eq("status", "approved")
                 .execute()
@@ -7092,9 +7092,10 @@ if page == "Dashboard":
         )
 
         pending_teacher_marks = draft_count + returned_count
-                        # --- LIVE APPROVED SUBJECT MEAN ---
+                        
+        # --- LIVE TERM-BASED SUBJECT PERFORMANCE ---
 
-        # Build Sarah's actual class-subject combinations
+        # Build actual teacher class-subject allocations
         teacher_allocation_pairs = {
             (
                 str(row.get("class_name", "")).strip().lower(),
@@ -7106,8 +7107,8 @@ if page == "Dashboard":
             and str(row.get("subject_name")).strip().upper() != "FREE"
         }
 
-        # Keep approved marks matching her allocations
-        teacher_approved_marks = []
+        # Collect approved, non-voided marks for this teacher's allocations
+        teacher_approved_rows = []
 
         for row in approved_records:
 
@@ -7116,26 +7117,119 @@ if page == "Dashboard":
                 str(row.get("subject_name", "")).strip().lower()
             )
 
+            term_code = str(row.get("term", "")).strip().lower()
+
+            is_voided = str(
+                row.get("is_voided", False)
+            ).strip().lower() in ("true", "1", "yes")
+
             if (
-                str(row.get("status", "")).strip().lower() == "approved"
-                and class_subject_pair in teacher_allocation_pairs
+                class_subject_pair in teacher_allocation_pairs
+                and not is_voided
+                and len(term_code) >= 2
+                and term_code[-2] == "t"
                 and row.get("mark") is not None
             ):
                 try:
-                    teacher_approved_marks.append(
-                        float(row["mark"])
-                    )
+                    approved_row = row.copy()
+                    approved_row["mark"] = float(row["mark"])
+                    approved_row["term_group"] = term_code[-2:]
+                    teacher_approved_rows.append(approved_row)
+
                 except (ValueError, TypeError):
                     pass
 
-        # Calculate the mean
-        if teacher_approved_marks:
-            subject_mean = (
-                sum(teacher_approved_marks)
-                / len(teacher_approved_marks)
+        # Identify available examination terms
+        available_terms = sorted(
+            {
+                row["term_group"]
+                for row in teacher_approved_rows
+            },
+            key=lambda term: int(term[1:])
+        )
+
+        # Select the term to analyse
+        if available_terms:
+
+            selected_term = st.selectbox(
+                "Select examination term for subject performance",
+                available_terms,
+                format_func=lambda term: f"Term {term[1:]}",
+                key="teacher_subject_performance_term"
             )
+
+            selected_term_rows = [
+                row for row in teacher_approved_rows
+                if row["term_group"] == selected_term
+            ]
+
         else:
+
+            selected_term = None
+            selected_term_rows = []
+
+        # Calculate overall mean for the selected term
+        if selected_term_rows:
+
+            subject_mean = (
+                sum(row["mark"] for row in selected_term_rows)
+                / len(selected_term_rows)
+            )
+
+        else:
+
             subject_mean = 0
+
+        # Prepare subject-by-subject performance
+        subject_summary_rows = []
+
+        for subject in sorted({
+            row["subject_name"]
+            for row in selected_term_rows
+        }):
+
+            subject_marks = [
+                row["mark"]
+                for row in selected_term_rows
+                if row["subject_name"] == subject
+            ]
+
+            subject_summary_rows.append({
+                "Subject": subject,
+                "Approved Entries": len(subject_marks),
+                "Mean (%)": round(
+                    sum(subject_marks) / len(subject_marks), 2
+                )
+            })
+
+        subject_summary_df = pd.DataFrame(subject_summary_rows)
+
+        # Prepare class-by-class performance
+        class_summary_rows = []
+
+        for class_name, subject in sorted({
+            (row["class_name"], row["subject_name"])
+            for row in selected_term_rows
+        }):
+
+            class_marks = [
+                row["mark"]
+                for row in selected_term_rows
+                if row["class_name"] == class_name
+                and row["subject_name"] == subject
+            ]
+
+            class_summary_rows.append({
+                "Class": class_name,
+                "Subject": subject,
+                "Approved Entries": len(class_marks),
+                "Mean (%)": round(
+                    sum(class_marks) / len(class_marks), 2
+                )
+            })
+
+        class_summary_df = pd.DataFrame(class_summary_rows)
+
 
         # --- TEACHER KPI CARDS ---
         col1, col2, col3, col4 = st.columns(4)
@@ -7174,13 +7268,46 @@ if page == "Dashboard":
         with col4:
             st.markdown(f"""
             <div class="kpi-card kpi-purple">
-                <div class="kpi-label">My Subject Mean</div>
+                <div class="kpi-label">Selected Term Mean</div>
                 <div class="kpi-value">{subject_mean:.1f}%</div>
                 <div class="kpi-delta">Approved marks average</div>
             </div>
             """, unsafe_allow_html=True)
 
         st.markdown("<br>", unsafe_allow_html=True)
+        
+        # ---------------------------------------------
+        # TEACHER SUBJECT PERFORMANCE
+        # ---------------------------------------------
+
+        st.markdown("---")
+        st.subheader("📊 My Subject Performance")
+
+        if not selected_term_rows:
+
+            st.info(
+                "No approved marks are available for your "
+                "allocated subjects in this examination term."
+            )
+
+        else:
+
+            st.markdown("#### Subject Summary")
+
+            st.dataframe(
+                subject_summary_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.markdown("#### Class-by-Class Performance")
+
+            st.dataframe(
+                class_summary_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
 
         # --- TEACHER ALERTS ---
         
