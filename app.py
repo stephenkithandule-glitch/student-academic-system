@@ -7092,20 +7092,50 @@ if page == "Dashboard":
         )
 
         pending_teacher_marks = draft_count + returned_count
-                # --- LIVE APPROVED SUBJECT MEAN ---
+                        # --- LIVE APPROVED SUBJECT MEAN ---
 
-        approved_marks = [
-            float(row["mark"])
-            for row in teacher_marks
-            if str(row.get("status", "")).lower() == "approved"
-            and row.get("mark") is not None
-        ]
+        # Build Sarah's actual class-subject combinations
+        teacher_allocation_pairs = {
+            (
+                str(row.get("class_name", "")).strip().lower(),
+                str(row.get("subject_name", "")).strip().lower()
+            )
+            for row in teacher_assignments
+            if row.get("class_name")
+            and row.get("subject_name")
+            and str(row.get("subject_name")).strip().upper() != "FREE"
+        }
 
-        if approved_marks:
-            subject_mean = sum(approved_marks) / len(approved_marks)
+        # Keep approved marks matching her allocations
+        teacher_approved_marks = []
+
+        for row in approved_records:
+
+            class_subject_pair = (
+                str(row.get("class_name", "")).strip().lower(),
+                str(row.get("subject_name", "")).strip().lower()
+            )
+
+            if (
+                str(row.get("status", "")).strip().lower() == "approved"
+                and class_subject_pair in teacher_allocation_pairs
+                and row.get("mark") is not None
+            ):
+                try:
+                    teacher_approved_marks.append(
+                        float(row["mark"])
+                    )
+                except (ValueError, TypeError):
+                    pass
+
+        # Calculate the mean
+        if teacher_approved_marks:
+            subject_mean = (
+                sum(teacher_approved_marks)
+                / len(teacher_approved_marks)
+            )
         else:
             subject_mean = 0
-        
 
         # --- TEACHER KPI CARDS ---
         col1, col2, col3, col4 = st.columns(4)
