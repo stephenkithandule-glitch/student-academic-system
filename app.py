@@ -7007,11 +7007,22 @@ if page == "Dashboard":
                 len(teacher_approved_records)
             )
 
-            st.write(
-                "DEBUG - Approved marks sample:",
-                pd.DataFrame(teacher_approved_records).head(5)
-            )
+            st.write("DEBUG - Logged-in teacher username:", teacher_username)
 
+            st.write("DEBUG - First 10 approved records:")
+            
+            st.dataframe(
+            pd.DataFrame(approved_records).head(10)
+            )
+            
+            st.write("DEBUG - Submitted by values:")
+            
+            st.write(
+            list(set(
+                str(row.get("submitted_by"))
+                for row in approved_records
+            ))
+            )
         except Exception as e:
             st.error(f"Approved marks verification failed: {e}")
 
