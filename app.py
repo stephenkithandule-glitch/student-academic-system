@@ -6941,28 +6941,7 @@ if page == "Dashboard":
                         for row in teacher_assignments
                         if row.get("subject_name")
                     })
-                                        # TEMPORARY ASSIGNMENT VERIFICATION
-
-                    st.write("DEBUG - Teacher code:", teacher_code)
-
-                    st.write(
-                        "DEBUG - Assigned classes:",
-                        teacher_classes
-                    )
-
-                    st.write(
-                        "DEBUG - Assigned subjects:",
-                        teacher_subjects
-                    )
-
-                    st.write(
-                        "DEBUG - Full teaching allocations:"
-                    )
-
-                    st.dataframe(
-                        pd.DataFrame(teacher_assignments)
-                    )
-
+                                        
                     # 4. Load students belonging to assigned classes
                     student_records = []
 
@@ -7001,7 +6980,9 @@ if page == "Dashboard":
         # ---------------------------------------------
 
         teacher_marks = []
-                # --- VERIFY APPROVED MARKS IN DATABASE ---
+                
+        # --- LOAD APPROVED MARKS FOR SUBJECT PERFORMANCE ---
+
         marks_client = get_school_privileged_client()
 
         try:
@@ -7015,50 +6996,12 @@ if page == "Dashboard":
                 .data or []
             )
 
-            teacher_approved_records = [
-                row for row in approved_records
-                if str(row.get("submitted_by", "")).strip().lower()
-                == str(teacher_username).strip().lower()
-            ]
-
-            st.write("DEBUG - All approved records:", len(approved_records))
-
-            st.write(
-                "DEBUG - Approved records belonging to this teacher:",
-                len(teacher_approved_records)
-            )
-
-            st.write("DEBUG - Logged-in teacher username:", teacher_username)
-
-            st.write("DEBUG - First 10 approved records:")
-            st.dataframe(
-                pd.DataFrame(approved_records)[
-                    ["submitted_by", "class_name", "subject_name", "term", "mark"]
-                ]
-            )
-            
-            st.write(
-                "DEBUG - Unique submitters:",
-                sorted(set(
-                    str(row.get("submitted_by"))
-                    for row in approved_records
-                ))
-            )
-            
-            st.dataframe(
-            pd.DataFrame(approved_records).head(10)
-            )
-            
-            st.write("DEBUG - Submitted by values:")
-            
-            st.write(
-            list(set(
-                str(row.get("submitted_by"))
-                for row in approved_records
-            ))
-            )
         except Exception as e:
-            st.error(f"Approved marks verification failed: {e}")
+            st.error(
+                f"Could not load approved marks: {e}"
+            )
+            approved_records = []
+
 
         try:
             marks_client = get_school_privileged_client()
