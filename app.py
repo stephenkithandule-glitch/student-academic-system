@@ -7010,6 +7010,19 @@ if page == "Dashboard":
             st.write("DEBUG - Logged-in teacher username:", teacher_username)
 
             st.write("DEBUG - First 10 approved records:")
+            st.dataframe(
+                pd.DataFrame(approved_records)[
+                    ["submitted_by", "class_name", "subject_name", "term", "mark"]
+                ]
+            )
+            
+            st.write(
+                "DEBUG - Unique submitters:",
+                sorted(set(
+                    str(row.get("submitted_by"))
+                    for row in approved_records
+                ))
+            )
             
             st.dataframe(
             pd.DataFrame(approved_records).head(10)
