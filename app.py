@@ -9091,11 +9091,13 @@ elif page == "Results Archive":
     )
 
     try:
+        archive_client = get_school_privileged_client()
+
         archive_result = (
-            supabase.table("results_archive")
-            .select("*")
-            .order("uploaded_at", desc=True)
-            .execute()
+        archive_client.table("results_archive")
+        .select("*")
+        .order("uploaded_at", desc=True)
+        .execute()
         )
 
         archive_rows = archive_result.data or []
