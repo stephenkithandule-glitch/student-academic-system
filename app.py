@@ -8464,18 +8464,18 @@ elif page == "Academic Results":
         if class_df.empty:
             st.warning(f"No students found in {assigned_class}.")
             st.stop()
+            st.write("DEBUG — Analysis term:", data.get("analysis_term"))
+
+            st.write(
+                "DEBUG — Result columns:",
+                [
+                    c for c in df.columns
+                    if re.search(r"f[1-3]t[1-3]", str(c).lower())
+                ]
+            )
 
         display_cols = (
             [data["name_col"]] + data["subject_cols"]
-        )
-        st.write("DEBUG — Analysis term:", data.get("analysis_term"))
-
-        st.write(
-            "DEBUG — Result columns:",
-            [
-                c for c in df.columns
-                if re.search(r"f[1-3]t[1-3]", str(c).lower())
-            ]
         )
 
         display_cols = [
