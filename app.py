@@ -5461,6 +5461,256 @@ if st.session_state.get("user_role") in ["admin", "principal"]:
                     st.error(
                         f"Secure key registration failed: {e}"
                     )
+                    
+# ============================================================
+# EXCEL RESULTS - MASTER REGISTRY RECONCILIATION
+# ============================================================
+
+def reconcile_results_with_registry(raw_df, selected_term):
+
+    # Rebuild the selected examination analysis
+    preview = prepare_data(raw_df, selected_term)
+
+    preview_df = preview["df"]
+
+    admission_col = preview.get("admission_col")
+    name_col = preview.get("name_col")
+    stream_col = preview.get("stream_col")
+    average_col = preview.get("target_rank_col")
+
+    if not admission_col:
+        raise ValueError(
+            "The uploaded Excel file has no recognised "
+            "Admission Number column."
+        )
+
+    if not average_col:
+        raise ValueError(
+            "Could not identify the selected examination average column."
+        )
+
+    # Standardise admission numbers for comparison
+    def clean_admission(value):
+
+        if pd.isna(value):
+            return ""
+
+        value = str(value).strip()
+
+        # Convert Excel numeric values such as 913.0 to 913
+        if value.endswith(".0"):
+            value = value[:-2]
+
+        return value
+
+    # Standardise stream names
+    def clean_stream(value):
+
+        value = str(value).strip().upper()
+
+        if value.startswith("EAST"):
+            return "E"
+
+        if value.startswith("SOUTH"):
+            return "S"
+
+        if value.startswith("WEST"):
+            return "W"
+
+        if value in ["E", "S", "W"]:
+            return value
+
+        return ""
+
+    # Determine the form represented by the selected term
+    import re
+
+    form_match = re.search(
+        r"[yf]([1-4])t",
+        str(selected_term).lower()
+    )
+
+    if not form_match:
+        raise ValueError(
+            "Could not determine the form from the selected term."
+        )
+
+    selected_form = form_match.group(1)
+
+    # Only consider students with a recorded average
+    active_rows = preview_df[
+        pd.to_numeric(
+            preview_df[average_col],
+            errors="coerce"
+        ).notna()
+    ].copy()
+
+    # Fetch official student registry
+    registry_client = get_school_privileged_client()
+
+    registry_result = (
+        registry_client.table("students")
+        .select(
+            "username, student_full_name, class_name"
+        )
+        .execute()
+    )
+
+    registry_rows = registry_result.data or []
+
+    # Build admission-number lookup
+    registry_by_admission = {}
+
+    for student in registry_rows:
+
+        admission = clean_admission(
+            student.get("username")
+        )
+
+        if admission:
+            registry_by_admission[admission] = student
+
+    matched = []
+    unknown = []
+    missing_admission = []
+    stream_mismatches = []
+
+    uploaded_admissions = set()
+
+    for _, row in active_rows.iterrows():
+
+        admission = clean_admission(
+            row.get(admission_col)
+        )
+
+        student_name = (
+            str(row.get(name_col, ""))
+            if name_col else ""
+        )
+
+        excel_stream = (
+            clean_stream(row.get(stream_col))
+            if stream_col else ""
+        )
+
+        if not admission:
+
+            missing_admission.append({
+                "Student Name": student_name,
+                "Excel Stream": excel_stream
+            })
+
+            continue
+
+        uploaded_admissions.add(admission)
+
+        registered_student = registry_by_admission.get(
+            admission
+        )
+
+        if not registered_student:
+
+            unknown.append({
+                "Admission Number": admission,
+                "Student Name": student_name,
+                "Excel Stream": excel_stream
+            })
+
+            continue
+
+        matched.append({
+            "Admission Number": admission,
+            "Student Name": registered_student.get(
+                "student_full_name"
+            ),
+            "Registered Class": registered_student.get(
+                "class_name"
+            )
+        })
+
+        # Check stream only when the selected term's form
+        # matches the student's currently registered form.
+        class_match = re.search(
+            r"form\s*([1-4])\s*(east|south|west)",
+            str(
+                registered_student.get("class_name", "")
+            ).lower()
+        )
+
+        if class_match:
+
+            registered_form = class_match.group(1)
+            registered_stream = (
+                class_match.group(2)[0].upper()
+            )
+
+            if (
+                registered_form == selected_form
+                and excel_stream
+                and excel_stream != registered_stream
+            ):
+
+                stream_mismatches.append({
+                    "Admission Number": admission,
+                    "Student Name": student_name,
+                    "Excel Stream": excel_stream,
+                    "Registered Stream": registered_stream
+                })
+
+    # Identify registry students missing from this upload.
+    # This is reliable only when the selected form matches
+    # the students' current registered form.
+    expected_students = []
+
+    for admission, student in registry_by_admission.items():
+
+        class_match = re.search(
+            r"form\s*([1-4])\s*(east|south|west)",
+            str(student.get("class_name", "")).lower()
+        )
+
+        if (
+            class_match
+            and class_match.group(1) == selected_form
+        ):
+
+            expected_students.append({
+                "Admission Number": admission,
+                "Student Name": student.get(
+                    "student_full_name"
+                ),
+                "Class": student.get("class_name")
+            })
+
+    missing_students = []
+
+    # Compare the current roster only when the selected
+    # form corresponds to the current registry class.
+    if expected_students:
+
+        for student in expected_students:
+
+            if (
+                student["Admission Number"]
+                not in uploaded_admissions
+            ):
+
+                missing_students.append(student)
+
+    return {
+        "matched": matched,
+        "unknown": unknown,
+        "missing_admission": missing_admission,
+        "stream_mismatches": stream_mismatches,
+        "missing_students": missing_students,
+        "selected_form": selected_form,
+        "can_load": (
+            len(unknown) == 0
+            and len(missing_admission) == 0
+            and len(stream_mismatches) == 0
+        )
+    }
+
 
 
 # ============================================================
@@ -5493,7 +5743,125 @@ if uploaded:
     key="school_academic_term_selector"
 )
             
-            if st.sidebar.button("Load / Analyse Results", type="primary", use_container_width=True):
+            
+            # ------------------------------------------------
+            # MASTER REGISTRY RECONCILIATION
+            # ------------------------------------------------
+
+            reconciliation = reconcile_results_with_registry(
+                raw,
+                selected_term
+            )
+
+            st.subheader("🔍 Student Registry Verification")
+
+            col1, col2, col3 = st.columns(3)
+
+            with col1:
+                st.metric(
+                    "Matched Students",
+                    len(reconciliation["matched"])
+                )
+
+            with col2:
+                st.metric(
+                    "Unknown Students",
+                    len(reconciliation["unknown"])
+                )
+
+            with col3:
+                st.metric(
+                    "Missing Admission Numbers",
+                    len(reconciliation["missing_admission"])
+                )
+
+            if reconciliation["unknown"]:
+
+                st.error(
+                    "Some students in the Excel file do not "
+                    "exist in the Master Student Registry."
+                )
+
+                st.dataframe(
+                    pd.DataFrame(reconciliation["unknown"]),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            if reconciliation["missing_admission"]:
+
+                st.error(
+                    "Some students with examination averages "
+                    "have no admission number."
+                )
+
+                st.dataframe(
+                    pd.DataFrame(
+                        reconciliation["missing_admission"]
+                    ),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            if reconciliation["stream_mismatches"]:
+
+                st.error(
+                    "Some students have streams that do not "
+                    "match their registered streams."
+                )
+
+                st.dataframe(
+                    pd.DataFrame(
+                        reconciliation["stream_mismatches"]
+                    ),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            if reconciliation["missing_students"]:
+
+                st.warning(
+                    f"{len(reconciliation['missing_students'])} "
+                    "registered students have no results in this upload. "
+                    "They may have been absent or their marks may be missing."
+                )
+
+                with st.expander("View students missing from upload"):
+
+                    st.dataframe(
+                        pd.DataFrame(
+                            reconciliation["missing_students"]
+                        ),
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+            if not reconciliation["can_load"]:
+
+                st.error(
+                    "Results cannot be loaded until unknown "
+                    "students, missing admission numbers and "
+                    "stream mismatches are corrected."
+                )
+
+            else:
+
+                st.success(
+                    "Student admission numbers have been "
+                    "verified against the Master Student Registry."
+                )
+
+            # ------------------------------------------------
+            # LOAD VERIFIED RESULTS
+            # ------------------------------------------------
+
+            if st.sidebar.button(
+                "Load / Analyse Results",
+                type="primary",
+                use_container_width=True,
+                disabled=not reconciliation["can_load"]
+            ):
+
                 st.session_state.raw_data = raw.copy()
                 st.session_state.data = prepare_data(raw, selected_term)
                 st.session_state.raw_file_name = uploaded.name
