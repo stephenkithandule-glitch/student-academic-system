@@ -5493,7 +5493,26 @@ if uploaded:
                 st.session_state.raw_data = raw.copy()
                 st.session_state.data = prepare_data(raw, selected_term)
                 st.session_state.raw_file_name = uploaded.name
+
+                # Save as current results for existing dashboards
                 save_results_store(raw)
+                
+                # Save a permanent archive copy
+                archive_saved = save_results_archive(
+                    raw_df=raw,
+                    dataset_label=selected_term,
+                    source_file_name=uploaded.name,
+                    detected_terms=detected_terms,
+                    uploaded_by=st.session_state.get("username", "admin")
+                )
+                
+                if archive_saved:
+                    st.sidebar.success("Results loaded and archived successfully.")
+                else:
+                    st.sidebar.warning(
+                        "Results loaded, but archive saving failed."
+                    )
+                
                 st.rerun()
         else:
             st.sidebar.error("No term columns were detected.")
