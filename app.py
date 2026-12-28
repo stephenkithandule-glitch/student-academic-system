@@ -8416,9 +8416,11 @@ elif page == "Academic Results":
         allowed = []
 
         try:
+            registry_client = get_school_privileged_client()
+
             students_in_class = (
-                supabase.table("students")
-                .select("username")
+                registry_client.table("students")
+                .select("username, student_full_name, class_name")
                 .eq("class_name", assigned_class)
                 .execute()
                 .data or []
@@ -8539,9 +8541,11 @@ elif page == "Academic Results":
     # GET STUDENTS IN SELECTED CLASS
     # --------------------------------------------------------
     try:
+        registry_client = get_school_privileged_client()
+
         students_in_class = (
-            supabase.table("students")
-            .select("username, student_full_name")
+            registry_client.table("students")
+            .select("username, student_full_name, class_name")
             .eq("class_name", selected_class)
             .execute()
             .data or []
