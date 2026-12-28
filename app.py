@@ -1893,13 +1893,15 @@ def save_results_archive(
     academic_year=None,
     source_file_name=None,
     detected_terms=None,
-    uploaded_by=None
+    uploaded_by=None,
+    analysis_term=None
 ):
     try:
         records = raw_df.fillna("").to_dict(orient="records")
         data_json = json.dumps(records, default=str)
 
         archive_record = {
+            "analysis_term": analysis_term,
             "dataset_label": dataset_label,
             "academic_year": academic_year,
             "source_file_name": source_file_name,
@@ -5505,7 +5507,8 @@ if uploaded:
                     dataset_label=selected_term,
                     source_file_name=uploaded.name,
                     detected_terms=detected_terms,
-                    uploaded_by=st.session_state.get("username", "admin")
+                    uploaded_by=st.session_state.get("username", "admin"),
+                    analysis_term=selected_term
                 )
                 
                 if archive_saved:
