@@ -5513,7 +5513,7 @@ if uploaded:
                         "Results loaded, but archive saving failed."
                     )
                 
-                st.rerun()
+                
         else:
             st.sidebar.error("No term columns were detected.")
     except Exception as exc:
