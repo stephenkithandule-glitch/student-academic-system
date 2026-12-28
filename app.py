@@ -9087,37 +9087,44 @@ elif page == "Analytics":
 
 elif page == "Results Archive":
 
-    st.subheader("📚 Results Archive")
+    st.subheader("📚 Historical Results Analysis")
+
     st.write(
-        "Browse previously uploaded examination datasets. "
-        "Archived records are read-only and do not replace current results."
+        "Select a previously archived examination to revisit "
+        "its academic performance analysis."
     )
 
     try:
         archive_client = get_school_privileged_client()
 
         archive_result = (
-        archive_client.table("results_archive")
-        .select("*")
-        .order("uploaded_at", desc=True)
-        .execute()
+            archive_client.table("results_archive")
+            .select("*")
+            .order("uploaded_at", desc=True)
+            .execute()
         )
 
         archive_rows = archive_result.data or []
 
         if not archive_rows:
-            st.info("No archived results datasets have been saved yet.")
+
+            st.info(
+                "No archived examination datasets are available yet."
+            )
 
         else:
+
             archive_options = {
-                f"{row.get('dataset_label', 'Dataset')} | "
-                f"{row.get('source_file_name', 'Excel file')} | "
-                f"{row.get('uploaded_at', '')}": row
+                (
+                    f"{row.get('dataset_label', 'Dataset')} | "
+                    f"{row.get('source_file_name', 'Excel file')} | "
+                    f"{row.get('uploaded_at', '')}"
+                ): row
                 for row in archive_rows
             }
 
             selected_archive_label = st.selectbox(
-                "Select an archived dataset",
+                "Choose historical examination",
                 list(archive_options.keys())
             )
 
@@ -9125,69 +9132,302 @@ elif page == "Results Archive":
                 selected_archive_label
             ]
 
-            st.divider()
-
-            st.subheader("Dataset Information")
-
-            col1, col2 = st.columns(2)
-
-            with col1:
-                st.write(
-                    "**Dataset:**",
-                    selected_archive.get("dataset_label", "")
-                )
-                st.write(
-                    "**Source file:**",
-                    selected_archive.get("source_file_name", "")
-                )
-
-            with col2:
-                st.write(
-                    "**Uploaded by:**",
-                    selected_archive.get("uploaded_by", "")
-                )
-                st.write(
-                    "**Upload date:**",
-                    selected_archive.get("uploaded_at", "")
-                )
+            # ------------------------------------------------
+            # RESTORE ARCHIVED DATA
+            # ------------------------------------------------
 
             archived_records = json.loads(
                 selected_archive["data_json"]
             )
 
-            archived_df = pd.DataFrame(archived_records)
+            archived_raw_df = pd.DataFrame(
+                archived_records
+            )
+
+            archived_term = (
+                selected_archive.get("analysis_term")
+                or selected_archive.get("dataset_label")
+            )
+
+            if not archived_term:
+
+                archived_terms = (
+                    selected_archive.get("detected_terms") or []
+                )
+
+                if archived_terms:
+                    archived_term = archived_terms[-1]
+
+            if not archived_term:
+
+                st.warning(
+                    "This archived dataset has no saved analysis term."
+                )
+
+                st.stop()
+
+            # ------------------------------------------------
+            # REBUILD HISTORICAL ANALYSIS
+            # ------------------------------------------------
+
+            historical_data = prepare_data(
+                archived_raw_df,
+                archived_term
+            )
+
+            historical_df = historical_data["df"]
+
+            historical_average_col = (
+                historical_data["target_rank_col"]
+            )
+
+            historical_stream_col = (
+                historical_data["stream_col"]
+            )
+
+            historical_subject_cols = (
+                historical_data["subject_cols"]
+            )
+
+            historical_name_col = (
+                historical_data["name_col"]
+            )
 
             st.divider()
 
-            st.subheader("Archived Student Results")
+            st.subheader(
+                f"📊 Analysis: "
+                f"{historical_data['analysis_term_label']}"
+            )
 
-            st.write(
-                f"Records available: {len(archived_df)}"
+            st.caption(
+                f"Source file: "
+                f"{selected_archive.get('source_file_name', '')} | "
+                f"Uploaded: "
+                f"{selected_archive.get('uploaded_at', '')}"
+            )
+
+            # ------------------------------------------------
+            # HISTORICAL KPI SUMMARY
+            # ------------------------------------------------
+
+            historical_school_mean = (
+                historical_df[historical_average_col].mean()
+            )
+
+            historical_student_count = len(
+                historical_df
+            )
+
+            historical_stream_count = (
+                historical_df[historical_stream_col]
+                .nunique()
+            )
+
+            col1, col2, col3 = st.columns(3)
+
+            with col1:
+
+                st.metric(
+                    "Historical School Mean",
+                    f"{historical_school_mean:.2f}%"
+                )
+
+            with col2:
+
+                st.metric(
+                    "Students Analysed",
+                    historical_student_count
+                )
+
+            with col3:
+
+                st.metric(
+                    "Streams Analysed",
+                    historical_stream_count
+                )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # STREAM PERFORMANCE
+            # ------------------------------------------------
+
+            st.subheader("🏫 Stream Performance")
+
+            stream_summary = (
+                historical_df.groupby(
+                    historical_stream_col
+                )[historical_average_col]
+                .agg(["mean", "count"])
+                .reset_index()
+                .sort_values("mean", ascending=False)
+            )
+
+            stream_summary.columns = [
+                "Stream",
+                "Mean Score",
+                "Students"
+            ]
+
+            stream_summary["Mean Score"] = (
+                stream_summary["Mean Score"].round(2)
             )
 
             st.dataframe(
-                archived_df,
+                stream_summary,
                 use_container_width=True,
                 hide_index=True
             )
 
-            csv_archive = archived_df.to_csv(
+            st.bar_chart(
+                stream_summary.set_index("Stream")[
+                    "Mean Score"
+                ]
+            )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # SUBJECT PERFORMANCE
+            # ------------------------------------------------
+
+            st.subheader("📚 Subject Performance")
+
+            if historical_subject_cols:
+
+                subject_summary = pd.DataFrame({
+                    "Subject": [
+                        clean_label(subject)
+                        for subject in historical_subject_cols
+                    ],
+                    "Mean Score": [
+                        historical_df[subject].mean()
+                        for subject in historical_subject_cols
+                    ],
+                    "Students": [
+                        historical_df[subject].count()
+                        for subject in historical_subject_cols
+                    ]
+                })
+
+                subject_summary["Mean Score"] = (
+                    subject_summary["Mean Score"].round(2)
+                )
+
+                subject_summary = subject_summary.sort_values(
+                    "Mean Score",
+                    ascending=False
+                )
+
+                st.dataframe(
+                    subject_summary,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                st.bar_chart(
+                    subject_summary.set_index("Subject")[
+                        "Mean Score"
+                    ]
+                )
+
+            else:
+
+                st.info(
+                    "No subject marks were detected for this examination."
+                )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # HISTORICAL MERIT LIST
+            # ------------------------------------------------
+
+            st.subheader("🏆 Historical Merit List")
+
+            merit_columns = [
+                historical_name_col,
+                historical_stream_col,
+                historical_average_col,
+                "overall_rank",
+                "stream_rank"
+            ]
+
+            historical_merit = (
+                historical_df[merit_columns]
+                .sort_values(
+                    historical_average_col,
+                    ascending=False
+                )
+                .copy()
+            )
+
+            historical_merit = historical_merit.rename(
+                columns={
+                    historical_name_col: "Student Name",
+                    historical_stream_col: "Stream",
+                    historical_average_col: "Average",
+                    "overall_rank": "Overall Rank",
+                    "stream_rank": "Stream Rank"
+                }
+            )
+
+            historical_merit["Average"] = (
+                historical_merit["Average"].round(2)
+            )
+
+            st.dataframe(
+                historical_merit,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # FULL HISTORICAL ANALYSIS DATA
+            # ------------------------------------------------
+
+            st.subheader(
+                "📋 Complete Historical Results Analysis"
+            )
+
+            st.write(
+                "This table contains the prepared examination "
+                "results, including student averages, rankings, "
+                "stream rankings, subject marks and term changes."
+            )
+
+            st.dataframe(
+                historical_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            # ------------------------------------------------
+            # DOWNLOAD HISTORICAL ANALYSIS
+            # ------------------------------------------------
+
+            historical_csv = historical_df.to_csv(
                 index=False
             ).encode("utf-8")
 
             st.download_button(
-                "Download Archived Dataset (CSV)",
-                data=csv_archive,
+                "⬇️ Download Historical Analysis (CSV)",
+                data=historical_csv,
                 file_name=(
-                    selected_archive.get("dataset_label", "Archived_Results")
-                    .replace(" ", "_")
-                    + "_Archive.csv"
+                    f"{historical_data['analysis_term']}_"
+                    "Historical_Analysis.csv"
                 ),
                 mime="text/csv"
             )
 
     except Exception as e:
-        st.error(f"Could not load Results Archive: {e}")
+
+        st.error(
+            f"Could not reconstruct historical analysis: {e}"
+        )
 
 
 # ============================================================
