@@ -8425,6 +8425,18 @@ elif page == "Academic Results":
                 .execute()
                 .data or []
             )
+                        west_test = (
+                registry_client.table("students")
+                .select("username, student_full_name, class_name")
+                .ilike("class_name", "%Form 2 West%")
+                .execute()
+                .data or []
+            )
+
+            st.write(
+                "DEBUG — Direct Form 2 West test:",
+                len(west_test)
+            )
             st.write("DEBUG — Assigned class:", repr(assigned_class))
             st.write("DEBUG — Registry student count:", len(students_in_class))
             st.write("DEBUG — Registry records:", students_in_class)
