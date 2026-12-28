@@ -5545,18 +5545,45 @@ def reconcile_results_with_registry(raw_df, selected_term):
         ).notna()
     ].copy()
 
-    # Fetch official student registry
+    
+    # ------------------------------------------------
+    # FETCH ONLY RELEVANT REGISTRY RECORDS
+    # ------------------------------------------------
+
     registry_client = get_school_privileged_client()
 
-    registry_result = (
-        registry_client.table("students")
-        .select(
-            "username, student_full_name, class_name"
+    # Collect admission numbers from uploaded examination records
+    uploaded_admissions = set()
+
+    for _, row in active_rows.iterrows():
+
+        admission = clean_admission(
+            row.get(admission_col)
         )
-        .execute()
+
+        if admission:
+            uploaded_admissions.add(admission)
+
+    uploaded_admissions_list = sorted(
+        uploaded_admissions
     )
 
-    registry_rows = registry_result.data or []
+    # Query 1: Fetch only students appearing in the Excel file
+    if uploaded_admissions_list:
+
+        registry_result = (
+            registry_client.table("students")
+            .select(
+                "username, student_full_name, class_name"
+            )
+            .in_("username", uploaded_admissions_list)
+            .execute()
+        )
+
+        registry_rows = registry_result.data or []
+
+    else:
+        registry_rows = []
 
     # Build admission-number lookup
     registry_by_admission = {}
@@ -5570,12 +5597,30 @@ def reconcile_results_with_registry(raw_df, selected_term):
         if admission:
             registry_by_admission[admission] = student
 
+    # Query 2: Fetch only the selected form's registered students
+    expected_roster_result = (
+        registry_client.table("students")
+        .select(
+            "username, student_full_name, class_name"
+        )
+        .ilike(
+            "class_name",
+            f"Form {selected_form}%"
+        )
+        .execute()
+    )
+
+    expected_roster_rows = (
+        expected_roster_result.data or []
+    )
+
+
     matched = []
     unknown = []
     missing_admission = []
     stream_mismatches = []
 
-    uploaded_admissions = set()
+    
 
     for _, row in active_rows.iterrows():
 
@@ -5602,7 +5647,7 @@ def reconcile_results_with_registry(raw_df, selected_term):
 
             continue
 
-        uploaded_admissions.add(admission)
+        
 
         registered_student = registry_by_admission.get(
             admission
@@ -5662,7 +5707,11 @@ def reconcile_results_with_registry(raw_df, selected_term):
     # the students' current registered form.
     expected_students = []
 
-    for admission, student in registry_by_admission.items():
+        for student in expected_roster_rows:
+
+        admission = clean_admission(
+            student.get("username")
+        )
 
         class_match = re.search(
             r"form\s*([1-4])\s*(east|south|west)",
