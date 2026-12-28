@@ -5634,6 +5634,7 @@ if st.sidebar.button("Sign out", use_container_width=True):
 
 if st.session_state.data is None and st.session_state.user_role not in ["student", "parent"]:
     SETUP_PAGES_WITHOUT_DATA = {
+        "Results Archive",
         "Settings",
         "❓ Help & Guides",
         "Change Password",
@@ -9077,6 +9078,111 @@ elif page == "Analytics":
     st.subheader("Stream average comparison")
     stream_means = df.groupby(stream_col)[target].mean().sort_values(ascending=False)
     st.bar_chart(stream_means)
+    # ============================================================
+# RESULTS ARCHIVE
+# ============================================================
+
+elif page == "Results Archive":
+
+    st.subheader("📚 Results Archive")
+    st.write(
+        "Browse previously uploaded examination datasets. "
+        "Archived records are read-only and do not replace current results."
+    )
+
+    try:
+        archive_result = (
+            supabase.table("results_archive")
+            .select("*")
+            .order("uploaded_at", desc=True)
+            .execute()
+        )
+
+        archive_rows = archive_result.data or []
+
+        if not archive_rows:
+            st.info("No archived results datasets have been saved yet.")
+
+        else:
+            archive_options = {
+                f"{row.get('dataset_label', 'Dataset')} | "
+                f"{row.get('source_file_name', 'Excel file')} | "
+                f"{row.get('uploaded_at', '')}": row
+                for row in archive_rows
+            }
+
+            selected_archive_label = st.selectbox(
+                "Select an archived dataset",
+                list(archive_options.keys())
+            )
+
+            selected_archive = archive_options[
+                selected_archive_label
+            ]
+
+            st.divider()
+
+            st.subheader("Dataset Information")
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                st.write(
+                    "**Dataset:**",
+                    selected_archive.get("dataset_label", "")
+                )
+                st.write(
+                    "**Source file:**",
+                    selected_archive.get("source_file_name", "")
+                )
+
+            with col2:
+                st.write(
+                    "**Uploaded by:**",
+                    selected_archive.get("uploaded_by", "")
+                )
+                st.write(
+                    "**Upload date:**",
+                    selected_archive.get("uploaded_at", "")
+                )
+
+            archived_records = json.loads(
+                selected_archive["data_json"]
+            )
+
+            archived_df = pd.DataFrame(archived_records)
+
+            st.divider()
+
+            st.subheader("Archived Student Results")
+
+            st.write(
+                f"Records available: {len(archived_df)}"
+            )
+
+            st.dataframe(
+                archived_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            csv_archive = archived_df.to_csv(
+                index=False
+            ).encode("utf-8")
+
+            st.download_button(
+                "Download Archived Dataset (CSV)",
+                data=csv_archive,
+                file_name=(
+                    selected_archive.get("dataset_label", "Archived_Results")
+                    .replace(" ", "_")
+                    + "_Archive.csv"
+                ),
+                mime="text/csv"
+            )
+
+    except Exception as e:
+        st.error(f"Could not load Results Archive: {e}")
 
 
 # ============================================================
