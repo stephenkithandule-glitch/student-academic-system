@@ -1908,7 +1908,9 @@ def save_results_archive(
             "uploaded_by": uploaded_by
         }
 
-        supabase.table("results_archive").insert(
+        archive_client = get_school_privileged_client()
+
+        archive_client.table("results_archive").insert(
             archive_record
         ).execute()
 
