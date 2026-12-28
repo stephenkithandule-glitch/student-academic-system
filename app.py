@@ -9176,6 +9176,62 @@ elif page == "Results Archive":
             )
 
             historical_df = historical_data["df"]
+            
+            # ------------------------------------------------
+            # STUDENT SEARCH BY ADMISSION NUMBER
+            # ------------------------------------------------
+
+            st.subheader("🔎 Search Student by Admission Number")
+
+            historical_admission_col = (
+                historical_data.get("admission_col")
+            )
+
+            if historical_admission_col:
+
+                admission_search = st.text_input(
+                    "Enter Student Admission Number",
+                    placeholder="e.g. 913",
+                    key="historical_admission_search"
+                ).strip()
+
+                if admission_search:
+
+                    student_match = historical_df[
+                        historical_df[
+                            historical_admission_col
+                        ].astype(str).str.strip()
+                        == admission_search
+                    ]
+
+                    if not student_match.empty:
+
+                        st.success(
+                            f"Found {len(student_match)} matching record(s)."
+                        )
+
+                        st.dataframe(
+                            student_match,
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+                    else:
+
+                        st.warning(
+                            "No student with this admission number "
+                            "was found in the selected archived examination."
+                        )
+
+            else:
+
+                st.warning(
+                    "Admission number column was not detected "
+                    "in this archived dataset."
+                )
+
+            st.divider()
+
 
             historical_average_col = (
                 historical_data["target_rank_col"]
