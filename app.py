@@ -8425,7 +8425,7 @@ elif page == "Academic Results":
                 .execute()
                 .data or []
             )
-                        west_test = (
+            west_test = (
                 registry_client.table("students")
                 .select("username, student_full_name, class_name")
                 .ilike("class_name", "%Form 2 West%")
