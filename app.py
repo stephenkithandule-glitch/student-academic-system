@@ -8473,7 +8473,7 @@ elif page == "Academic Results":
                     if re.search(r"f[1-3]t[1-3]", str(c).lower())
                 ]
             )
-                    st.write("DEBUG — Analysis term:", data.get("analysis_term"))
+        st.write("DEBUG — Analysis term:", data.get("analysis_term"))
 
         st.write(
             "DEBUG — Result columns:",
