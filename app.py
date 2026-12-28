@@ -8473,6 +8473,19 @@ elif page == "Academic Results":
                     if re.search(r"f[1-3]t[1-3]", str(c).lower())
                 ]
             )
+                    st.write("DEBUG — Analysis term:", data.get("analysis_term"))
+
+        st.write(
+            "DEBUG — Result columns:",
+            [
+                c for c in df.columns
+                if re.search(r"f[1-3]t[1-3]", str(c).lower())
+            ]
+        )
+
+        display_cols = (
+            [data["name_col"]] + data["subject_cols"]
+        )
 
         display_cols = (
             [data["name_col"]] + data["subject_cols"]
