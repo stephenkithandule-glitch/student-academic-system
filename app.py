@@ -8425,6 +8425,9 @@ elif page == "Academic Results":
                 .execute()
                 .data or []
             )
+            st.write("DEBUG — Assigned class:", repr(assigned_class))
+            st.write("DEBUG — Registry student count:", len(students_in_class))
+            st.write("DEBUG — Registry records:", students_in_class)
 
             allowed = [
                 str(s["username"]).strip()
