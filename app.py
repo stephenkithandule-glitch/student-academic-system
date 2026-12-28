@@ -8421,7 +8421,7 @@ elif page == "Academic Results":
             students_in_class = (
                 registry_client.table("students")
                 .select("username, student_full_name, class_name")
-                .eq("class_name", assigned_class)
+                .ilike("class_name", assigned_class.strip())
                 .execute()
                 .data or []
             )
@@ -8549,7 +8549,7 @@ elif page == "Academic Results":
         students_in_class = (
             registry_client.table("students")
             .select("username, student_full_name, class_name")
-            .eq("class_name", selected_class)
+            .ilike("class_name", selected_class.strip())
             .execute()
             .data or []
         )
@@ -8702,7 +8702,7 @@ elif page == "Academic Results":
         rows = (
             marks_client.table("marks")
             .select("*")
-            .eq("class_name", selected_class)
+            .ilike("class_name", selected_class.strip())
             .eq("subject_name", selected_subject)
             .eq("term", term)
             .execute()
@@ -9300,7 +9300,7 @@ elif page == "Academic Results":
                     marks_client.table("marks")
                     .select("id, status")
                     .eq("student_username", str(adm).strip())
-                    .eq("class_name", selected_class)
+                    .ilike("class_name", selected_class.strip())
                     .eq("subject_name", selected_subject)
                     .eq("term", term)
                     .execute()
