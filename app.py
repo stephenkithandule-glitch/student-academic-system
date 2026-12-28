@@ -1883,6 +1883,42 @@ def process_master_student_upload(df):
 # RESULTS STORE
 # ============================================================
 
+# ============================================================
+# RESULTS ARCHIVE
+# ============================================================
+
+def save_results_archive(
+    raw_df,
+    dataset_label,
+    academic_year=None,
+    source_file_name=None,
+    detected_terms=None,
+    uploaded_by=None
+):
+    try:
+        records = raw_df.fillna("").to_dict(orient="records")
+        data_json = json.dumps(records, default=str)
+
+        archive_record = {
+            "dataset_label": dataset_label,
+            "academic_year": academic_year,
+            "source_file_name": source_file_name,
+            "detected_terms": detected_terms or [],
+            "data_json": data_json,
+            "uploaded_by": uploaded_by
+        }
+
+        supabase.table("results_archive").insert(
+            archive_record
+        ).execute()
+
+        return True
+
+    except Exception as e:
+        st.error(f"Could not save results to archive: {e}")
+        return False
+
+
 def save_results_store(raw_df):
     try:
         records = raw_df.fillna("").to_dict(orient="records")
@@ -4167,7 +4203,6 @@ def prepare_data(raw_df, selected_term):
         "analysis_term": selected_term,
         "analysis_term_label": format_term_label(selected_term),
     }
-
 
 
 
