@@ -5707,7 +5707,7 @@ def reconcile_results_with_registry(raw_df, selected_term):
     # the students' current registered form.
     expected_students = []
 
-        for student in expected_roster_rows:
+    for student in expected_roster_rows:
 
         admission = clean_admission(
             student.get("username")
