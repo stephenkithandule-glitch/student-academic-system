@@ -4067,7 +4067,7 @@ def detect_columns(raw_df):
         terms,
         avg_cols
     )
-    def validate_results_workbook(raw_df):
+def validate_results_workbook(raw_df):
 
     """
     Inspect an uploaded examination workbook without modifying it.
