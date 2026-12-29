@@ -4739,6 +4739,353 @@ def validate_results_workbook(raw_df):
         "issue_counts": issue_counts,
         "issues": issues
     }
+    def duplicate_conflict_key(issue):
+
+    return (
+        f"{issue.get('excel_row')}|"
+        f"{issue.get('form')}|"
+        f"{issue.get('term')}|"
+        f"{issue.get('subject')}|"
+        f"{issue.get('admission_number')}"
+    )
+
+
+def apply_duplicate_subject_resolutions(
+    raw_df,
+    quality_report,
+    resolutions
+):
+    """
+    Consolidate duplicate subject columns.
+
+    Automatically handles identical values and blanks.
+    Requires an explicit decision for conflicting values.
+
+    resolutions format:
+    {
+        conflict_key: {"source_column": "f2t1english"}
+    }
+
+    or:
+
+    {
+        conflict_key: {"manual_value": 67}
+    }
+    """
+
+    corrected_df = raw_df.copy()
+
+    issues = quality_report.get("issues", [])
+
+    duplicate_groups = [
+        issue for issue in issues
+        if issue.get("type") == "duplicate_subject_columns"
+    ]
+
+    if not duplicate_groups:
+        return corrected_df, []
+
+    # ---------------------------------------------
+    # HELPER: IDENTIFY BLANK VALUES
+    # ---------------------------------------------
+
+    def is_blank(value):
+
+        if pd.isna(value):
+            return True
+
+        return str(value).strip() == ""
+
+    # ---------------------------------------------
+    # HELPER: COMPARE VALUES
+    # ---------------------------------------------
+
+    def value_key(value):
+
+        if is_blank(value):
+            return None
+
+        numeric = pd.to_numeric(
+            value,
+            errors="coerce"
+        )
+
+        if not pd.isna(numeric):
+            return ("number", round(float(numeric), 8))
+
+        return ("text", str(value).strip().casefold())
+
+    # ---------------------------------------------
+    # PREPARE CONFLICT LOOKUP
+    # ---------------------------------------------
+
+    conflict_lookup = {}
+
+    for issue in issues:
+
+        if issue.get("type") == "duplicate_subject_conflict":
+
+            conflict_lookup[
+                duplicate_conflict_key(issue)
+            ] = issue
+
+    planned_updates = []
+    audit_log = []
+    unresolved = []
+
+    # ---------------------------------------------
+    # PROCESS EACH DUPLICATE SUBJECT GROUP
+    # ---------------------------------------------
+
+    for group in duplicate_groups:
+
+        columns = group.get("columns", [])
+
+        columns = [
+            column for column in columns
+            if column in corrected_df.columns
+        ]
+
+        if len(columns) < 2:
+            continue
+
+        primary_column = columns[0]
+
+        for row_position in range(len(corrected_df)):
+
+            row = corrected_df.iloc[row_position]
+
+            original_values = {
+                column: row[column]
+                for column in columns
+                if not is_blank(row[column])
+            }
+
+            if not original_values:
+                continue
+
+            populated_columns = list(
+                original_values.keys()
+            )
+
+            # -------------------------------------
+            # CASE 1: ONLY ONE POPULATED COLUMN
+            # -------------------------------------
+
+            if len(populated_columns) == 1:
+
+                selected_column = populated_columns[0]
+
+                chosen_value = original_values[
+                    selected_column
+                ]
+
+                action = "automatic_single_value"
+
+            else:
+
+                comparison_keys = {
+                    value_key(value)
+                    for value in original_values.values()
+                }
+
+                # ---------------------------------
+                # CASE 2: DUPLICATE VALUES IDENTICAL
+                # ---------------------------------
+
+                if len(comparison_keys) == 1:
+
+                    selected_column = populated_columns[0]
+
+                    chosen_value = original_values[
+                        selected_column
+                    ]
+
+                    action = "automatic_identical_values"
+
+                else:
+
+                    # -----------------------------
+                    # CASE 3: CONFLICT NEEDS REVIEW
+                    # -----------------------------
+
+                    conflict_issue = {
+                        "excel_row": row_position + 2,
+                        "form": group.get("form"),
+                        "term": group.get("term"),
+                        "subject": group.get("subject"),
+                        "admission_number": "",
+                    }
+
+                    admission_columns = [
+                        column for column in corrected_df.columns
+                        if any(
+                            key in str(column).lower()
+                            for key in [
+                                "admission",
+                                "adm_no",
+                                "admno",
+                                "student_id",
+                                "student id",
+                                "registration",
+                                "reg_no",
+                                "reg no"
+                            ]
+                        )
+                    ]
+
+                    if admission_columns:
+
+                        admission_value = row[
+                            admission_columns[0]
+                        ]
+
+                        if not is_blank(admission_value):
+
+                            conflict_issue["admission_number"] = str(
+                                admission_value
+                            ).strip()
+
+                            if re.fullmatch(
+                                r"\d+\.0",
+                                conflict_issue["admission_number"]
+                            ):
+
+                                conflict_issue[
+                                    "admission_number"
+                                ] = conflict_issue[
+                                    "admission_number"
+                                ][:-2]
+
+                    conflict_key = duplicate_conflict_key(
+                        conflict_issue
+                    )
+
+                    decision = resolutions.get(
+                        conflict_key
+                    )
+
+                    if not decision:
+
+                        unresolved.append(conflict_key)
+                        continue
+
+                    selected_column = decision.get(
+                        "source_column"
+                    )
+
+                    if selected_column in populated_columns:
+
+                        chosen_value = original_values[
+                            selected_column
+                        ]
+
+                        action = "manual_source_selection"
+
+                    elif "manual_value" in decision:
+
+                        chosen_value = pd.to_numeric(
+                            decision["manual_value"],
+                            errors="coerce"
+                        )
+
+                        if (
+                            pd.isna(chosen_value)
+                            or chosen_value < 0
+                            or chosen_value > 100
+                        ):
+
+                            raise ValueError(
+                                f"Invalid correction for "
+                                f"Excel row {row_position + 2}, "
+                                f"subject {group.get('subject')}. "
+                                "A manually entered mark must be "
+                                "between 0 and 100."
+                            )
+
+                        selected_column = "Manual correction"
+
+                        action = "manual_value_correction"
+
+                    else:
+
+                        raise ValueError(
+                            f"Invalid resolution for Excel row "
+                            f"{row_position + 2}, "
+                            f"subject {group.get('subject')}."
+                        )
+
+            # -------------------------------------
+            # RECORD THE PROPOSED CORRECTION
+            # -------------------------------------
+
+            planned_updates.append({
+                "row_position": row_position,
+                "primary_column": primary_column,
+                "value": chosen_value
+            })
+
+            audit_log.append({
+                "excel_row": row_position + 2,
+                "form": group.get("form"),
+                "term": group.get("term"),
+                "subject": group.get("subject"),
+                "original_columns": columns,
+                "original_values": original_values,
+                "selected_source": selected_column,
+                "final_value": chosen_value,
+                "action": action
+            })
+
+    # ---------------------------------------------
+    # NEVER APPLY PARTIAL RESOLUTIONS
+    # ---------------------------------------------
+
+    if unresolved:
+
+        raise ValueError(
+            f"{len(unresolved)} duplicate conflicts "
+            "still require a decision. No corrections "
+            "have been applied."
+        )
+
+    # ---------------------------------------------
+    # APPLY CORRECTIONS TO A COPY OF THE WORKBOOK
+    # ---------------------------------------------
+
+    for update in planned_updates:
+
+        row_index = corrected_df.index[
+            update["row_position"]
+        ]
+
+        corrected_df.at[
+            row_index,
+            update["primary_column"]
+        ] = update["value"]
+
+    # ---------------------------------------------
+    # REMOVE RESOLVED DUPLICATE COLUMNS
+    # ---------------------------------------------
+
+    columns_to_remove = set()
+
+    for group in duplicate_groups:
+
+        columns = group.get("columns", [])
+
+        for duplicate_column in columns[1:]:
+
+            if duplicate_column in corrected_df.columns:
+                columns_to_remove.add(duplicate_column)
+
+    if columns_to_remove:
+
+        corrected_df = corrected_df.drop(
+            columns=list(columns_to_remove)
+        )
+
+    return corrected_df, audit_log
 
 
 def prepare_data(raw_df, selected_term):
