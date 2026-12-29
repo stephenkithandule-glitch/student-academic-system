@@ -11460,7 +11460,7 @@ elif page == "Academic Results":
                         )
                         continue
 
-                                        update_result = (
+                    update_result = (
                         marks_client.table("marks")
                         .update(payload)
                         .eq("id", existing["id"])
