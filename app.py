@@ -8536,13 +8536,29 @@ if page == "Dashboard":
 
                     try:
                         marks_client = get_school_privileged_client()
+                                                # Capture marks before approval for auditing
+                        before_approval = (
+                            marks_client.table("marks")
+                            .select(
+                                "id, student_username, student_name, "
+                                "mark, status"
+                            )
+                            .eq("class_name", selected_group[0])
+                            .eq("subject_name", selected_group[1])
+                            .eq("term", selected_group[2])
+                            .eq("submitted_by", selected_group[3])
+                            .eq("status", "submitted")
+                            .execute()
+                        )
+
+                        approval_time = pd.Timestamp.now().isoformat()
 
                         result = (
                             marks_client.table("marks")
                             .update({
                                 "status": "approved",
                                 "approved_by": st.session_state.username,
-                                "approved_at": pd.Timestamp.now().isoformat(),
+                                "approved_at": approval_time,
                                 "rejection_reason": None
                             })
                             .eq("class_name", selected_group[0])
@@ -8554,10 +8570,94 @@ if page == "Dashboard":
                             .execute()
                         )
 
-                        if result.data:
+                                                if result.data:
+
+                            approved_ids = {
+                                str(row["id"])
+                                for row in result.data
+                            }
+
+                            approved_rows = [
+                                row
+                                for row in (before_approval.data or [])
+                                if str(row["id"]) in approved_ids
+                            ]
+
+                            # ---------------------------------
+                            # CENTRAL AUDIT: MARKS APPROVED
+                            # ---------------------------------
+
+                            try:
+
+                                write_audit_log(
+                                    module="Examinations",
+                                    action="marks_approved",
+
+                                    description=(
+                                        f"Exams Officer approved "
+                                        f"{len(approved_ids)} marks for "
+                                        f"{selected_group[0]}, "
+                                        f"{selected_group[1]}, "
+                                        f"{selected_group[2]}."
+                                    ),
+
+                                    record_type="marks_submission",
+
+                                    record_id=(
+                                        f"{selected_group[0]}|"
+                                        f"{selected_group[1]}|"
+                                        f"{selected_group[2]}|"
+                                        f"{selected_group[3]}"
+                                    ),
+
+                                    old_values={
+                                        "status": "submitted",
+                                        "marks": [
+                                            {
+                                                "mark_id": row.get("id"),
+                                                "student_username": row.get(
+                                                    "student_username"
+                                                ),
+                                                "student_name": row.get(
+                                                    "student_name"
+                                                ),
+                                                "mark": row.get("mark")
+                                            }
+                                            for row in approved_rows
+                                        ]
+                                    },
+
+                                    new_values={
+                                        "status": "approved",
+                                        "approved_by": (
+                                            st.session_state.username
+                                        ),
+                                        "approved_at": approval_time,
+                                        "marks_count": len(approved_ids),
+                                        "mark_ids": sorted(approved_ids)
+                                    },
+
+                                    status="success"
+                                )
+
+                                st.success(
+                                    "Approval activity recorded "
+                                    "in the central Audit Trail."
+                                )
+
+                            except Exception as audit_error:
+
+                                st.warning(
+                                    "Marks were approved, but central "
+                                    "audit logging failed: "
+                                    f"{audit_error}"
+                                )
+
                             st.success(
-                                f"Approved {len(result.data)} student marks successfully."
+                                f"Approved {len(result.data)} "
+                                "student marks successfully."
                             )
+
                             st.rerun()
                         else:
                             st.warning(
