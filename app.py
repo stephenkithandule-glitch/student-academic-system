@@ -8871,6 +8871,67 @@ if page == "Dashboard":
                                     .insert(audit_rows)
                                     .execute()
                                 )
+                                                                # ---------------------------------
+                                # CENTRAL AUDIT: MARKS REOPENED
+                                # ---------------------------------
+
+                                try:
+
+                                    write_audit_log(
+                                        module="Examinations",
+                                        action="marks_reopened",
+
+                                        description=(
+                                            f"Exams Officer reopened "
+                                            f"{len(audit_rows)} approved "
+                                            f"marks for correction."
+                                        ),
+
+                                        record_type="marks",
+
+                                        old_values={
+                                            "status": "approved",
+                                            "marks_count": len(audit_rows)
+                                        },
+
+                                        new_values={
+                                            "status": "rejected",
+                                            "marks_count": len(audit_rows),
+                                            "mark_ids": sorted(reopened_ids),
+
+                                            "classes": sorted({
+                                                row["class_name"]
+                                                for row in audit_rows
+                                            }),
+
+                                            "subjects": sorted({
+                                                row["subject_name"]
+                                                for row in audit_rows
+                                            }),
+
+                                            "terms": sorted({
+                                                row["term"]
+                                                for row in audit_rows
+                                            })
+                                        },
+
+                                        reason=reopening_reason.strip(),
+                                        status="success"
+                                    )
+
+                                    st.success(
+                                        "Reopening activity recorded "
+                                        "in the central Audit Trail."
+                                    )
+
+                                except Exception as audit_error:
+
+                                    st.warning(
+                                        "Marks were reopened and their "
+                                        "academic audit records were saved, "
+                                        "but central audit logging failed: "
+                                        f"{audit_error}"
+                                    )
 
                                 st.success(
                                     f"Recorded {len(audit_result.data or [])} "
