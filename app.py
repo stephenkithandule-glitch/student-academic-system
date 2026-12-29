@@ -8570,7 +8570,7 @@ if page == "Dashboard":
                             .execute()
                         )
 
-                                                if result.data:
+                        if result.data:
 
                             approved_ids = {
                                 str(row["id"])
