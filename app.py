@@ -6880,6 +6880,251 @@ if uploaded:
                     use_container_width=True,
                     hide_index=True
                 )
+                            # ============================================
+            # DUPLICATE MARKS REVIEW INTERFACE
+            # ============================================
+
+            st.subheader("🛠️ Resolve Duplicate Subject Marks")
+
+            conflict_issues = [
+                issue
+                for issue in quality_report["issues"]
+                if issue.get("type") == "duplicate_subject_conflict"
+            ]
+
+            resolutions = {}
+
+            resolved_count = 0
+
+            # Group conflicts by form, term and subject
+            conflict_groups = {}
+
+            for issue in conflict_issues:
+
+                group_key = (
+                    issue.get("form"),
+                    issue.get("term"),
+                    issue.get("subject")
+                )
+
+                conflict_groups.setdefault(
+                    group_key,
+                    []
+                ).append(issue)
+
+            st.info(
+                f"{len(conflict_issues)} conflicting marks "
+                "require review. Identical values and blank "
+                "duplicates will be handled automatically."
+            )
+
+            for group_key, group_issues in conflict_groups.items():
+
+                form_no, term_no, subject = group_key
+
+                with st.expander(
+                    f"Form {form_no} Term {term_no} — "
+                    f"{subject.title()} "
+                    f"({len(group_issues)} conflicts)"
+                ):
+
+                    for issue in group_issues:
+
+                        conflict_key = duplicate_conflict_key(
+                            issue
+                        )
+
+                        student_name = issue.get(
+                            "student_name",
+                            "Unknown Student"
+                        )
+
+                        admission = issue.get(
+                            "admission_number",
+                            ""
+                        )
+
+                        values = issue.get("values", {})
+
+                        st.markdown(
+                            f"**{student_name}** "
+                            f"(Admission No. {admission})"
+                        )
+
+                        st.write("Original marks:", values)
+
+                        option_to_column = {}
+
+                        options = [
+                            "-- Select the verified mark --"
+                        ]
+
+                        for column, value in values.items():
+
+                            numeric_value = pd.to_numeric(
+                                value,
+                                errors="coerce"
+                            )
+
+                            # Do not offer invalid marks
+                            # as selectable corrections.
+                            if (
+                                pd.isna(numeric_value)
+                                or numeric_value < 0
+                                or numeric_value > 100
+                            ):
+                                continue
+
+                            label = (
+                                f"Use {column} — "
+                                f"{numeric_value:g}"
+                            )
+
+                            options.append(label)
+
+                            option_to_column[label] = column
+
+                        options.append(
+                            "Enter a verified correction"
+                        )
+
+                        selected = st.selectbox(
+                            "Choose the correct mark",
+                            options,
+                            key=f"duplicate_review_{conflict_key}"
+                        )
+
+                        if selected in option_to_column:
+
+                            resolutions[conflict_key] = {
+                                "source_column":
+                                    option_to_column[selected]
+                            }
+
+                            resolved_count += 1
+
+                        elif selected == "Enter a verified correction":
+
+                            manual_value = st.text_input(
+                                "Enter verified mark (0–100)",
+                                key=f"manual_review_{conflict_key}",
+                                placeholder="Enter confirmed mark"
+                            )
+
+                            if manual_value.strip():
+
+                                try:
+
+                                    manual_number = float(
+                                        manual_value
+                                    )
+
+                                    if (
+                                        0 <= manual_number <= 100
+                                        and manual_number.is_integer()
+                                            or
+                                        (
+                                            0 <= manual_number <= 100
+                                            and not pd.isna(manual_number)
+                                        )
+                                    ):
+
+                                        resolutions[conflict_key] = {
+                                            "manual_value": manual_number
+                                        }
+
+                                        resolved_count += 1
+
+                                    else:
+
+                                        st.error(
+                                            "Enter a valid mark "
+                                            "between 0 and 100."
+                                        )
+
+                                except ValueError:
+
+                                    st.error(
+                                        "The correction must be numeric."
+                                    )
+
+                        st.divider()
+
+            # ============================================
+            # REVIEW PROGRESS
+            # ============================================
+
+            st.write(
+                f"Reviewed conflicts: "
+                f"{resolved_count} / {len(conflict_issues)}"
+            )
+
+            all_conflicts_resolved = (
+                resolved_count == len(conflict_issues)
+            )
+
+            if not all_conflicts_resolved:
+
+                st.warning(
+                    "Please resolve all conflicting marks "
+                    "before preparing the corrected workbook."
+                )
+
+            # ============================================
+            # PREPARE CORRECTED WORKBOOK
+            # ============================================
+
+            if st.button(
+                "Prepare Corrected Results",
+                type="primary",
+                disabled=not all_conflicts_resolved
+            ):
+
+                try:
+
+                    corrected_df, correction_audit = (
+                        apply_duplicate_subject_resolutions(
+                            raw_df=raw,
+                            quality_report=quality_report,
+                            resolutions=resolutions
+                        )
+                    )
+
+                    st.session_state[
+                        "reviewed_results_df"
+                    ] = corrected_df
+
+                    st.session_state[
+                        "results_correction_audit"
+                    ] = correction_audit
+
+                    st.success(
+                        "Duplicate subject conflicts have "
+                        "been resolved in a working copy."
+                    )
+
+                    st.write(
+                        f"Corrections recorded: "
+                        f"{len(correction_audit)}"
+                    )
+
+                    st.dataframe(
+                        corrected_df.head(15),
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    st.info(
+                        "This is a preview only. The original "
+                        "workbook, current results and archive "
+                        "have not been changed."
+                    )
+
+                except Exception as exc:
+
+                    st.error(
+                        f"Could not prepare corrected results: {exc}"
+                    )
 
             st.dataframe(
                 issue_df,
