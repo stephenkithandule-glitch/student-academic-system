@@ -14291,6 +14291,328 @@ elif page == "🤖 AI Advisor":
         st.error("🔒 You don't have access to the AI Advisor.")
         st.stop()
     render_ai_advisor()
+    # ============================================================
+# CENTRAL SYSTEM AUDIT TRAIL
+# ============================================================
+
+elif page == "Audit Trail":
+
+    # --------------------------------------------------------
+    # ACCESS CONTROL
+    # --------------------------------------------------------
+
+    current_role = str(
+        st.session_state.get("user_role", "")
+    ).strip().lower()
+
+    if current_role not in ["admin", "principal"]:
+
+        st.error(
+            "Access denied. Only administrators and principals "
+            "can view the system audit trail."
+        )
+        st.stop()
+
+    st.subheader("🔍 Central System Audit Trail")
+
+    st.caption(
+        "Monitor important activities performed across "
+        "the school's academic and management departments."
+    )
+
+    # --------------------------------------------------------
+    # FETCH AUDIT RECORDS
+    # --------------------------------------------------------
+
+    try:
+
+        audit_client = get_school_privileged_client()
+
+        audit_result = (
+            audit_client.table("system_audit_log")
+            .select("*")
+            .order("event_time", desc=True)
+            .limit(2000)
+            .execute()
+        )
+
+        audit_rows = audit_result.data or []
+
+    except Exception as e:
+
+        st.error(
+            f"Could not retrieve system audit records: {e}"
+        )
+        st.stop()
+
+    if not audit_rows:
+
+        st.info(
+            "No audit events have been recorded yet."
+        )
+        st.stop()
+
+    audit_df = pd.DataFrame(audit_rows)
+
+    # --------------------------------------------------------
+    # PREPARE TIMESTAMPS
+    # --------------------------------------------------------
+
+    audit_df["event_time"] = pd.to_datetime(
+        audit_df["event_time"],
+        utc=True,
+        errors="coerce"
+    )
+
+    audit_df["event_time_display"] = (
+        audit_df["event_time"]
+        .dt.tz_convert("Africa/Nairobi")
+        .dt.strftime("%d/%m/%Y %H:%M:%S")
+    )
+
+    # --------------------------------------------------------
+    # SUMMARY METRICS
+    # --------------------------------------------------------
+
+    st.markdown("### Audit Summary")
+
+    metric1, metric2, metric3, metric4 = st.columns(4)
+
+    metric1.metric(
+        "Total Events",
+        len(audit_df)
+    )
+
+    metric2.metric(
+        "Users Recorded",
+        audit_df["performed_by"].nunique()
+    )
+
+    metric3.metric(
+        "Departments",
+        audit_df["module"].nunique()
+    )
+
+    metric4.metric(
+        "Failed Events",
+        (
+            audit_df["status"]
+            .astype(str)
+            .str.lower()
+            .isin(["failed", "error"])
+            .sum()
+        )
+    )
+
+    st.divider()
+
+    # --------------------------------------------------------
+    # FILTERS
+    # --------------------------------------------------------
+
+    st.markdown("### Filter Audit Records")
+
+    filter1, filter2, filter3 = st.columns(3)
+
+    with filter1:
+
+        modules = sorted(
+            audit_df["module"]
+            .dropna()
+            .astype(str)
+            .unique()
+            .tolist()
+        )
+
+        selected_module = st.selectbox(
+            "Department",
+            ["All"] + modules,
+            key="audit_module_filter"
+        )
+
+    with filter2:
+
+        users = sorted(
+            audit_df["performed_by"]
+            .dropna()
+            .astype(str)
+            .unique()
+            .tolist()
+        )
+
+        selected_user = st.selectbox(
+            "Performed By",
+            ["All"] + users,
+            key="audit_user_filter"
+        )
+
+    with filter3:
+
+        actions = sorted(
+            audit_df["action"]
+            .dropna()
+            .astype(str)
+            .unique()
+            .tolist()
+        )
+
+        selected_action = st.selectbox(
+            "Action",
+            ["All"] + actions,
+            key="audit_action_filter"
+        )
+
+    search_text = st.text_input(
+        "Search audit records",
+        placeholder="Search description, record ID, username or reason..."
+    )
+
+    # --------------------------------------------------------
+    # APPLY FILTERS
+    # --------------------------------------------------------
+
+    filtered_audit = audit_df.copy()
+
+    if selected_module != "All":
+
+        filtered_audit = filtered_audit[
+            filtered_audit["module"] == selected_module
+        ]
+
+    if selected_user != "All":
+
+        filtered_audit = filtered_audit[
+            filtered_audit["performed_by"] == selected_user
+        ]
+
+    if selected_action != "All":
+
+        filtered_audit = filtered_audit[
+            filtered_audit["action"] == selected_action
+        ]
+
+    if search_text.strip():
+
+        searchable = (
+            filtered_audit
+            .fillna("")
+            .astype(str)
+            .agg(" ".join, axis=1)
+        )
+
+        filtered_audit = filtered_audit[
+            searchable.str.contains(
+                search_text.strip(),
+                case=False,
+                regex=False
+            )
+        ]
+
+    # --------------------------------------------------------
+    # DISPLAY AUDIT RECORDS
+    # --------------------------------------------------------
+
+    st.markdown("### Audit Activity Records")
+
+    st.caption(
+        f"Displaying {len(filtered_audit)} "
+        f"of {len(audit_df)} available audit records."
+    )
+
+    display_columns = [
+        "event_time_display",
+        "performed_by",
+        "performed_by_role",
+        "module",
+        "action",
+        "record_type",
+        "record_id",
+        "description",
+        "status"
+    ]
+
+    st.dataframe(
+        filtered_audit[display_columns],
+        use_container_width=True,
+        hide_index=True
+    )
+
+    # --------------------------------------------------------
+    # INSPECT INDIVIDUAL AUDIT EVENT
+    # --------------------------------------------------------
+
+    st.divider()
+
+    st.markdown("### Inspect Audit Event")
+
+    if not filtered_audit.empty:
+
+        event_indices = filtered_audit.index.tolist()
+
+        selected_event = st.selectbox(
+            "Select an audit event",
+            event_indices,
+            format_func=lambda i: (
+                f"{filtered_audit.loc[i, 'event_time_display']} | "
+                f"{filtered_audit.loc[i, 'module']} | "
+                f"{filtered_audit.loc[i, 'action']} | "
+                f"{filtered_audit.loc[i, 'performed_by']}"
+            ),
+            key="audit_event_inspector"
+        )
+
+        event = filtered_audit.loc[selected_event]
+
+        st.write(
+            "**Description:**",
+            event.get("description")
+        )
+
+        st.write(
+            "**Reason:**",
+            event.get("reason") or "Not provided"
+        )
+
+        st.write(
+            "**Record ID:**",
+            event.get("record_id") or "Not specified"
+        )
+
+        with st.expander("View Previous Values"):
+
+            st.json(
+                event.get("old_values")
+                if event.get("old_values") is not None
+                else {}
+            )
+
+        with st.expander("View New Values"):
+
+            st.json(
+                event.get("new_values")
+                if event.get("new_values") is not None
+                else {}
+            )
+
+    # --------------------------------------------------------
+    # EXPORT AUDIT RECORDS
+    # --------------------------------------------------------
+
+    st.divider()
+
+    st.markdown("### Export Audit Records")
+
+    csv_data = filtered_audit[
+        display_columns
+    ].to_csv(index=False).encode("utf-8")
+
+    st.download_button(
+        "⬇️ Download Audit Report (CSV)",
+        data=csv_data,
+        file_name="SAM_System_Audit_Report.csv",
+        mime="text/csv",
+        use_container_width=True
+    )
 
 
 
