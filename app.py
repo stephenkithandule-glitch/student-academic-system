@@ -11180,6 +11180,8 @@ elif page == "Academic Results":
     def save_marks(status_value):
 
         saved = 0
+                # Collect successfully corrected rejected marks
+        correction_audit_rows = []
 
         if st.session_state.get("user_role") != "teacher":
             st.error("Only authorized teachers may save marks here.")
@@ -11418,11 +11420,16 @@ elif page == "Academic Results":
                 ),
                 "updated_at": datetime.now().isoformat(),
             }
+            if status_value == "submitted":
+                payload["rejection_reason"] = None
 
             try:
                 existing_result = (
                     marks_client.table("marks")
-                    .select("id, status")
+                    .select(
+                        "id, status, mark, rejection_reason, "
+                        "student_username, student_name"
+                    )
                     .eq("student_username", str(adm).strip())
                     .ilike("class_name", selected_class.strip())
                     .eq("subject_name", selected_subject)
@@ -11453,12 +11460,45 @@ elif page == "Academic Results":
                         )
                         continue
 
-                    (
+                                        update_result = (
                         marks_client.table("marks")
                         .update(payload)
                         .eq("id", existing["id"])
+                        .select(
+                            "id, student_username, student_name, "
+                            "mark, status"
+                        )
                         .execute()
                     )
+
+                    updated_rows = update_result.data or []
+
+                    if not updated_rows:
+                        st.warning(
+                            f"{adm}: Mark update was not confirmed."
+                        )
+                        continue
+
+                    # -----------------------------------------
+                    # CAPTURE CORRECTION OF REJECTED MARK
+                    # -----------------------------------------
+
+                    if existing_status == "rejected":
+
+                        updated_row = updated_rows[0]
+
+                        correction_audit_rows.append({
+                            "mark_id": str(existing["id"]),
+                            "student_username": str(adm),
+                            "student_name": student_name,
+                            "old_mark": existing.get("mark"),
+                            "new_mark": updated_row.get("mark"),
+                            "old_status": "rejected",
+                            "new_status": status_value,
+                            "rejection_reason": existing.get(
+                                "rejection_reason"
+                            )
+                        })
 
                 else:
 
@@ -11470,6 +11510,87 @@ elif page == "Academic Results":
 
             except Exception as e:
                 st.error(f"Failed to save {adm}: {e}")
+        return saved
+                # ---------------------------------------------
+        # CENTRAL AUDIT: TEACHER MARKS CORRECTION
+        # ---------------------------------------------
+
+        if correction_audit_rows:
+
+            try:
+
+                correction_action = (
+                    "marks_resubmitted"
+                    if status_value == "submitted"
+                    else "marks_correction_saved_as_draft"
+                )
+
+                write_audit_log(
+                    module="Examinations",
+
+                    action=correction_action,
+
+                    description=(
+                        f"Teacher {username} corrected "
+                        f"{len(correction_audit_rows)} previously "
+                        f"rejected marks for {selected_class}, "
+                        f"{selected_subject}, {term}."
+                    ),
+
+                    record_type="marks_correction",
+
+                    record_id=(
+                        f"{selected_class}|"
+                        f"{selected_subject}|"
+                        f"{term}|"
+                        f"{username}"
+                    ),
+
+                    old_values={
+                        "status": "rejected",
+                        "marks": [
+                            {
+                                "mark_id": row["mark_id"],
+                                "student_username": row["student_username"],
+                                "student_name": row["student_name"],
+                                "mark": row["old_mark"],
+                                "rejection_reason": row[
+                                    "rejection_reason"
+                                ]
+                            }
+                            for row in correction_audit_rows
+                        ]
+                    },
+
+                    new_values={
+                        "status": status_value,
+                        "marks": [
+                            {
+                                "mark_id": row["mark_id"],
+                                "student_username": row["student_username"],
+                                "student_name": row["student_name"],
+                                "mark": row["new_mark"]
+                            }
+                            for row in correction_audit_rows
+                        ],
+                        "marks_count": len(correction_audit_rows)
+                    },
+
+                    reason=(
+                        "Teacher corrected marks previously "
+                        "returned by the Exams Officer."
+                    ),
+
+                    status="success"
+                )
+
+            except Exception as audit_error:
+
+                st.warning(
+                    "Marks were saved, but the correction audit "
+                    f"could not be recorded: {audit_error}"
+                )
+
         return saved
                 
 
