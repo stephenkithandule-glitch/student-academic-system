@@ -6508,6 +6508,31 @@ if uploaded:
             issue_df = pd.DataFrame(
                 quality_report["issues"]
             )
+                        # Display duplicate subject conflicts separately
+            conflict_df = issue_df[
+                issue_df["type"] == "duplicate_subject_conflict"
+            ]
+
+            if not conflict_df.empty:
+
+                st.subheader("🔍 Duplicate Subject Conflict Details")
+
+                conflict_display = [
+                    "excel_row",
+                    "admission_number",
+                    "student_name",
+                    "form",
+                    "term",
+                    "subject",
+                    "columns",
+                    "values"
+                ]
+
+                st.dataframe(
+                    conflict_df[conflict_display],
+                    use_container_width=True,
+                    hide_index=True
+                )
 
             st.dataframe(
                 issue_df,
