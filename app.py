@@ -7518,23 +7518,164 @@ st.markdown(
 
 
 # ============================================================
-# NAVIGATION
+# ROLE-BASED NAVIGATION
 # ============================================================
 
-if st.session_state.user_role == "it_officer":
-    nav_items = ["Dashboard", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "Change Password", "Settings", "❓ Help & Guides"]
-elif st.session_state.user_role == "clerk":
-    nav_items = ["💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Change Password", "❓ Help & Guides"]
-elif st.session_state.user_role == "exams":
-    nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Results Archive", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "Settings", "❓ Help & Guides"]
-elif st.session_state.user_role == "student":
-    nav_items = ["My Dashboard", "Learning Centre", "Online Tests & Quizzes", "My Profile", "Change Password", "❓ Help & Guides"]
-elif st.session_state.user_role == "parent":
-    nav_items = ["Parent Portal", "Change Password", "❓ Help & Guides"]
-elif st.session_state.user_role == "teacher":
-    nav_items = ["Dashboard", "Students", "Academic Results", "Reports", "Learning Centre", "Online Tests & Quizzes", "Settings", "❓ Help & Guides"]
-nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Results Archive", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Settings", "❓ Help & Guides"]
+user_role = str(
+    st.session_state.get("user_role", "")
+).strip().lower()
 
+
+# ------------------------------------------------------------
+# ADMINISTRATOR / PRINCIPAL
+# ------------------------------------------------------------
+
+if user_role in ["admin", "principal"]:
+
+    nav_items = [
+        "Dashboard",
+        "Students",
+        "Student Records",
+        "Academic Results",
+        "Results Archive",
+        "Streams",
+        "Master Merit List",
+        "Analytics",
+        "Reports",
+        "Learning Centre",
+        "Online Tests & Quizzes",
+        "📅 Timetable",
+        "🤖 Timetable Advisor",
+        "🤖 AI Advisor",
+        "📊 Teacher Load Report",
+        "💰 Fee Structure",
+        "💵 Record Payment",
+        "📒 Student Ledger",
+        "📊 Fee Reports",
+        "Audit Trail",
+        "Settings",
+        "❓ Help & Guides"
+    ]
+
+
+# ------------------------------------------------------------
+# IT OFFICER
+# ------------------------------------------------------------
+
+elif user_role == "it_officer":
+
+    nav_items = [
+        "Dashboard",
+        "📅 Timetable",
+        "🤖 Timetable Advisor",
+        "🤖 AI Advisor",
+        "📊 Teacher Load Report",
+        "Change Password",
+        "Settings",
+        "❓ Help & Guides"
+    ]
+
+
+# ------------------------------------------------------------
+# CLERK
+# ------------------------------------------------------------
+
+elif user_role == "clerk":
+
+    nav_items = [
+        "💰 Fee Structure",
+        "💵 Record Payment",
+        "📒 Student Ledger",
+        "📊 Fee Reports",
+        "Change Password",
+        "❓ Help & Guides"
+    ]
+
+
+# ------------------------------------------------------------
+# EXAMS OFFICER
+# ------------------------------------------------------------
+
+elif user_role == "exams":
+
+    nav_items = [
+        "Dashboard",
+        "Students",
+        "Student Records",
+        "Academic Results",
+        "Results Archive",
+        "Streams",
+        "Master Merit List",
+        "Analytics",
+        "Reports",
+        "Learning Centre",
+        "Online Tests & Quizzes",
+        "📅 Timetable",
+        "🤖 Timetable Advisor",
+        "🤖 AI Advisor",
+        "📊 Teacher Load Report",
+        "Settings",
+        "❓ Help & Guides"
+    ]
+
+
+# ------------------------------------------------------------
+# SUBJECT TEACHER / CLASS TEACHER
+# ------------------------------------------------------------
+
+elif user_role == "teacher":
+
+    nav_items = [
+        "Dashboard",
+        "Students",
+        "Academic Results",
+        "Reports",
+        "Learning Centre",
+        "Online Tests & Quizzes",
+        "Change Password",
+        "❓ Help & Guides"
+    ]
+
+
+# ------------------------------------------------------------
+# STUDENT
+# ------------------------------------------------------------
+
+elif user_role == "student":
+
+    nav_items = [
+        "My Dashboard",
+        "Learning Centre",
+        "Online Tests & Quizzes",
+        "My Profile",
+        "Change Password",
+        "❓ Help & Guides"
+    ]
+
+
+# ------------------------------------------------------------
+# PARENT
+# ------------------------------------------------------------
+
+elif user_role == "parent":
+
+    nav_items = [
+        "Parent Portal",
+        "Change Password",
+        "❓ Help & Guides"
+    ]
+
+
+# ------------------------------------------------------------
+# UNKNOWN ROLE
+# ------------------------------------------------------------
+
+else:
+
+    nav_items = [
+        "Change Password",
+        "❓ Help & Guides"
+    ]
     
 # --------------------------------------------------
 # MAIN NAVIGATION
