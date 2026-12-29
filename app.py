@@ -8687,7 +8687,7 @@ if page == "Dashboard":
                         try:
                             marks_client = get_school_privileged_client()
 
-                                                        before_return = (
+                            before_return = (
                                 marks_client.table("marks")
                                 .select(
                                     "id, student_username, student_name, mark, status"
