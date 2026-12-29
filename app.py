@@ -1883,6 +1883,46 @@ def process_master_student_upload(df):
 # RESULTS STORE
 # ============================================================
 
+# ============================================================
+# RESULTS ARCHIVE
+# ============================================================
+
+def save_results_archive(
+    raw_df,
+    dataset_label,
+    academic_year=None,
+    source_file_name=None,
+    detected_terms=None,
+    uploaded_by=None,
+    analysis_term=None
+):
+    try:
+        records = raw_df.fillna("").to_dict(orient="records")
+        data_json = json.dumps(records, default=str)
+
+        archive_record = {
+            "analysis_term": analysis_term,
+            "dataset_label": dataset_label,
+            "academic_year": academic_year,
+            "source_file_name": source_file_name,
+            "detected_terms": detected_terms or [],
+            "data_json": data_json,
+            "uploaded_by": uploaded_by
+        }
+
+        archive_client = get_school_privileged_client()
+
+        archive_client.table("results_archive").insert(
+            archive_record
+        ).execute()
+
+        return True
+
+    except Exception as e:
+        st.error(f"Could not save results to archive: {e}")
+        return False
+
+
 def save_results_store(raw_df):
     try:
         records = raw_df.fillna("").to_dict(orient="records")
@@ -4027,6 +4067,1025 @@ def detect_columns(raw_df):
         terms,
         avg_cols
     )
+def validate_results_workbook(raw_df):
+
+    """
+    Inspect an uploaded examination workbook without modifying it.
+
+    Detects:
+    - Duplicate subject columns
+    - Conflicting marks in duplicate columns
+    - Subject heading variations
+    - Invalid and non-numeric marks
+    - Missing and duplicate admission numbers
+    - Invalid and duplicate averages
+    """
+
+    issues = []
+
+    if raw_df is None or raw_df.empty:
+
+        return {
+            "valid": False,
+            "summary": {
+                "rows_checked": 0,
+                "subject_columns": 0,
+                "issues_found": 1
+            },
+            "issues": [
+                {
+                    "type": "empty_workbook",
+                    "severity": "error",
+                    "message": "The uploaded workbook contains no data."
+                }
+            ]
+        }
+
+    df = raw_df.copy()
+
+    # ------------------------------------------------
+    # IDENTIFY STUDENT IDENTITY COLUMNS
+    # ------------------------------------------------
+
+    name_col = next(
+        (
+            c for c in df.columns
+            if "name" in str(c).strip().lower()
+        ),
+        None
+    )
+
+    header_lookup = {
+        c: str(c).strip().lower()
+        for c in df.columns
+    }
+
+    admission_candidates = [
+        c for c, header in header_lookup.items()
+        if any(
+            key in header
+            for key in [
+                "admission",
+                "adm_no",
+                "admno",
+                "student_id",
+                "student id",
+                "registration",
+                "reg_no",
+                "reg no"
+            ]
+        )
+    ]
+
+    admission_col = (
+        admission_candidates[0]
+        if admission_candidates
+        else None
+    )
+
+    if admission_col is None:
+
+        issues.append({
+            "type": "missing_admission_column",
+            "severity": "error",
+            "message": (
+                "No admission number column was identified "
+                "in the uploaded workbook."
+            )
+        })
+
+    # ------------------------------------------------
+    # SUBJECT NAME ALIASES
+    # ------------------------------------------------
+
+    subject_aliases = {
+        "chemistr": "chemistry",
+        "geograpl": "geography",
+        "bus": "business",
+        "busines": "business",
+        "business": "business",
+
+        "kiswa": "kiswahili",
+        "kiswahilli": "kiswahili",
+        "kiswahili": "kiswahili",
+
+        "geo": "geography",
+        "geography": "geography",
+
+        "eng": "english",
+        "english": "english",
+
+        "mths": "mathematics",
+        "maths": "mathematics",
+        "math": "mathematics",
+        "mathematics": "mathematics",
+
+        "chem": "chemistry",
+        "chen": "chemistry",
+        "chemistry": "chemistry",
+
+        "bio": "biology",
+        "biology": "biology",
+
+        "history": "history",
+        "cre": "cre",
+    }
+
+    # ------------------------------------------------
+    # IDENTIFY SUBJECT AND SUMMARY COLUMNS
+    # ------------------------------------------------
+
+    subject_groups = {}
+    summary_groups = {}
+
+    subject_columns = []
+    average_columns = []
+
+    alias_columns = []
+
+    term_column_pattern = re.compile(
+        r"([fy])([1-4])t([1-3])_?([a-z][a-z0-9_]*)$",
+        re.IGNORECASE
+    )
+
+    for column in df.columns:
+
+        header = header_lookup[column]
+
+        # Pandas adds .1, .2, etc. to duplicate headers.
+        base_header = re.sub(
+            r"\.\d+$",
+            "",
+            header
+        )
+
+        match = term_column_pattern.fullmatch(
+            base_header
+        )
+
+        if not match:
+            continue
+
+        form_number = match.group(2)
+        term_number = match.group(3)
+        subject_token = match.group(4).lower()
+
+        term_key = (
+            form_number,
+            term_number
+        )
+
+        # --------------------------------------------
+        # SUMMARY COLUMNS: TOTALS AND AVERAGES
+        # --------------------------------------------
+
+        if any(
+            word in subject_token
+            for word in [
+                "total",
+                "avg",
+                "average",
+                "mean",
+                "annual",
+                "overall"
+            ]
+        ):
+
+            if any(
+                word in subject_token
+                for word in ["avg", "average", "mean"]
+            ):
+                summary_type = "average"
+
+                average_columns.append(column)
+
+            else:
+                summary_type = "total"
+
+            summary_key = term_key + (summary_type,)
+
+            summary_groups.setdefault(
+                summary_key,
+                []
+            ).append(column)
+
+            continue
+
+        # --------------------------------------------
+        # STANDARDISE SUBJECT NAMES FOR DETECTION
+        # --------------------------------------------
+
+        canonical_subject = subject_aliases.get(
+            subject_token,
+            subject_token
+        )
+
+        if canonical_subject != subject_token:
+
+            alias_columns.append({
+                "original_heading": header,
+                "suggested_subject": canonical_subject
+            })
+
+        group_key = term_key + (
+            canonical_subject,
+        )
+
+        subject_groups.setdefault(
+            group_key,
+            []
+        ).append(column)
+
+        subject_columns.append(column)
+
+    # ------------------------------------------------
+    # CHECK FOR DUPLICATE SUBJECT COLUMNS
+    # ------------------------------------------------
+
+    duplicate_subject_groups = []
+
+    for group_key, columns in subject_groups.items():
+
+        if len(columns) > 1:
+
+            duplicate_subject_groups.append({
+                "form": group_key[0],
+                "term": group_key[1],
+                "subject": group_key[2],
+                "columns": columns
+            })
+
+            issues.append({
+                "type": "duplicate_subject_columns",
+                "severity": "warning",
+                "form": group_key[0],
+                "term": group_key[1],
+                "subject": group_key[2],
+                "columns": columns,
+                "message": (
+                    f"Multiple columns represent "
+                    f"{group_key[2]}: {', '.join(columns)}"
+                )
+            })
+
+    # ------------------------------------------------
+    # CHECK FOR DUPLICATE TOTAL AND AVERAGE COLUMNS
+    # ------------------------------------------------
+
+    for group_key, columns in summary_groups.items():
+
+        if len(columns) > 1:
+
+            issues.append({
+                "type": "duplicate_summary_columns",
+                "severity": "warning",
+                "form": group_key[0],
+                "term": group_key[1],
+                "summary_type": group_key[2],
+                "columns": columns,
+                "message": (
+                    f"Duplicate {group_key[2]} columns detected: "
+                    f"{', '.join(columns)}"
+                )
+            })
+
+    # ------------------------------------------------
+    # IDENTIFY SUBJECT HEADING VARIATIONS
+    # ------------------------------------------------
+
+    reported_aliases = set()
+
+    for alias in alias_columns:
+
+        key = (
+            alias["original_heading"],
+            alias["suggested_subject"]
+        )
+
+        if key in reported_aliases:
+            continue
+
+        reported_aliases.add(key)
+
+        issues.append({
+            "type": "subject_heading_variation",
+            "severity": "info",
+            "original_heading": alias["original_heading"],
+            "suggested_subject": alias["suggested_subject"],
+            "message": (
+                f"{alias['original_heading']} can be recognised "
+                f"as {alias['suggested_subject']}."
+            )
+        })
+
+    # ------------------------------------------------
+    # HELPER FUNCTIONS
+    # ------------------------------------------------
+
+    def is_blank(value):
+
+        if pd.isna(value):
+            return True
+
+        return str(value).strip() == ""
+
+    def to_number(value):
+
+        if is_blank(value):
+            return None
+
+        converted = pd.to_numeric(
+            value,
+            errors="coerce"
+        )
+
+        if pd.isna(converted):
+            return None
+
+        return float(converted)
+
+    def clean_admission(value):
+
+        if is_blank(value):
+            return ""
+
+        value = str(value).strip()
+
+        if re.fullmatch(r"\d+\.0", value):
+            value = value[:-2]
+
+        return value
+
+    # ------------------------------------------------
+    # VALIDATE STUDENT RECORDS AND SUBJECT MARKS
+    # ------------------------------------------------
+
+    admission_rows = {}
+
+    blank_subject_cells = 0
+    invalid_mark_count = 0
+    non_numeric_mark_count = 0
+    duplicate_admission_count = 0
+
+    for row_position, (_, row) in enumerate(
+        df.iterrows()
+    ):
+
+        excel_row = row_position + 2
+
+        student_name = (
+            str(row.get(name_col, "Unknown Student"))
+            if name_col else "Unknown Student"
+        )
+
+        admission = (
+            clean_admission(row.get(admission_col))
+            if admission_col else ""
+        )
+
+        # --------------------------------------------
+        # ADMISSION NUMBER CHECK
+        # --------------------------------------------
+
+        if not admission:
+
+            issues.append({
+                "type": "missing_admission_number",
+                "severity": "error",
+                "excel_row": excel_row,
+                "student_name": student_name,
+                "message": (
+                    f"Missing admission number for {student_name}."
+                )
+            })
+
+        else:
+
+            admission_rows.setdefault(
+                admission,
+                []
+            ).append({
+                "excel_row": excel_row,
+                "student_name": student_name
+            })
+
+        # --------------------------------------------
+        # SUBJECT MARK VALIDATION
+        # --------------------------------------------
+
+        for column in subject_columns:
+
+            value = row[column]
+
+            if is_blank(value):
+
+                blank_subject_cells += 1
+                continue
+
+            mark = to_number(value)
+
+            if mark is None:
+
+                non_numeric_mark_count += 1
+
+                issues.append({
+                    "type": "non_numeric_mark",
+                    "severity": "error",
+                    "excel_row": excel_row,
+                    "admission_number": admission,
+                    "student_name": student_name,
+                    "column": column,
+                    "value": str(value),
+                    "message": (
+                        f"Non-numeric mark for {student_name} "
+                        f"in {column}: {value}"
+                    )
+                })
+
+                continue
+
+            if mark < 0 or mark > 100:
+
+                invalid_mark_count += 1
+
+                issues.append({
+                    "type": "invalid_mark",
+                    "severity": "error",
+                    "excel_row": excel_row,
+                    "admission_number": admission,
+                    "student_name": student_name,
+                    "column": column,
+                    "value": mark,
+                    "message": (
+                        f"Mark {mark:g} is outside the "
+                        f"permitted 0-100 range for "
+                        f"{student_name} in {column}."
+                    )
+                })
+
+    # ------------------------------------------------
+    # CHECK CONFLICTS BETWEEN DUPLICATE SUBJECTS
+    # ------------------------------------------------
+
+    duplicate_conflict_count = 0
+
+    for group_key, columns in subject_groups.items():
+
+        if len(columns) < 2:
+            continue
+
+        for row_position, (_, row) in enumerate(
+            df.iterrows()
+        ):
+
+            populated_values = []
+
+            for column in columns:
+
+                value = row[column]
+
+                if is_blank(value):
+                    continue
+
+                numeric_value = to_number(value)
+
+                if numeric_value is not None:
+                    populated_values.append(numeric_value)
+                else:
+                    populated_values.append(
+                        str(value).strip()
+                    )
+
+            # One populated value is not a conflict.
+            if len(populated_values) < 2:
+                continue
+
+            normalised_values = [
+                round(v, 8) if isinstance(v, (int, float))
+                else v
+                for v in populated_values
+            ]
+
+            if len(set(normalised_values)) > 1:
+
+                duplicate_conflict_count += 1
+
+                row = df.iloc[row_position]
+
+                student_name = (
+                    str(row.get(name_col, "Unknown Student"))
+                    if name_col else "Unknown Student"
+                )
+
+                admission = (
+                    clean_admission(row.get(admission_col))
+                    if admission_col else ""
+                )
+
+                conflicting_values = {
+                    column: row[column]
+                    for column in columns
+                    if not is_blank(row[column])
+                }
+
+                issues.append({
+                    "type": "duplicate_subject_conflict",
+                    "severity": "error",
+                    "excel_row": row_position + 2,
+                    "admission_number": admission,
+                    "student_name": student_name,
+                    "form": group_key[0],
+                    "term": group_key[1],
+                    "subject": group_key[2],
+                    "columns": columns,
+                    "values": conflicting_values,
+                    "message": (
+                        f"Conflicting duplicate marks for "
+                        f"{student_name}, {group_key[2]}."
+                    )
+                })
+
+    # ------------------------------------------------
+    # CHECK DUPLICATE ADMISSION NUMBERS
+    # ------------------------------------------------
+
+    for admission, records in admission_rows.items():
+
+        if len(records) > 1:
+
+            duplicate_admission_count += 1
+
+            issues.append({
+                "type": "duplicate_admission_number",
+                "severity": "error",
+                "admission_number": admission,
+                "records": records,
+                "message": (
+                    f"Admission number {admission} appears "
+                    f"more than once in the workbook."
+                )
+            })
+
+    # ------------------------------------------------
+    # VALIDATE IMPORTED AVERAGES
+    # ------------------------------------------------
+
+    invalid_average_count = 0
+
+    for column in average_columns:
+
+        for row_position, (_, row) in enumerate(
+            df.iterrows()
+        ):
+
+            value = row[column]
+
+            if is_blank(value):
+                continue
+
+            average = to_number(value)
+
+            student_name = (
+                str(row.get(name_col, "Unknown Student"))
+                if name_col else "Unknown Student"
+            )
+
+            if average is None:
+
+                issues.append({
+                    "type": "non_numeric_average",
+                    "severity": "error",
+                    "excel_row": row_position + 2,
+                    "student_name": student_name,
+                    "column": column,
+                    "value": str(value),
+                    "message": (
+                        f"Non-numeric average for {student_name} "
+                        f"in {column}."
+                    )
+                })
+
+                continue
+
+            if average < 0 or average > 100:
+
+                invalid_average_count += 1
+
+                issues.append({
+                    "type": "invalid_average",
+                    "severity": "error",
+                    "excel_row": row_position + 2,
+                    "student_name": student_name,
+                    "column": column,
+                    "value": average,
+                    "message": (
+                        f"Average {average:g} is outside "
+                        f"the permitted 0-100 range "
+                        f"for {student_name}."
+                    )
+                })
+
+    # ------------------------------------------------
+    # BUILD VALIDATION SUMMARY
+    # ------------------------------------------------
+
+    issue_counts = {}
+
+    for issue in issues:
+
+        issue_type = issue["type"]
+
+        issue_counts[issue_type] = (
+            issue_counts.get(issue_type, 0) + 1
+        )
+
+    blocking_types = {
+        "missing_admission_column",
+        "missing_admission_number",
+        "duplicate_admission_number",
+        "invalid_mark",
+        "non_numeric_mark",
+        "duplicate_subject_conflict",
+        "invalid_average",
+        "non_numeric_average"
+    }
+
+    blocking_count = sum(
+        count
+        for issue_type, count in issue_counts.items()
+        if issue_type in blocking_types
+    )
+
+    return {
+        "valid": blocking_count == 0,
+
+        "summary": {
+            "rows_checked": len(df),
+            "subject_columns": len(subject_columns),
+            "average_columns": len(average_columns),
+            "duplicate_subject_groups": len(
+                duplicate_subject_groups
+            ),
+            "duplicate_subject_conflicts": duplicate_conflict_count,
+            "invalid_marks": invalid_mark_count,
+            "non_numeric_marks": non_numeric_mark_count,
+            "invalid_averages": invalid_average_count,
+            "blank_subject_cells": blank_subject_cells,
+            "duplicate_admission_numbers": duplicate_admission_count,
+            "blocking_issues": blocking_count,
+            "issues_found": len(issues)
+        },
+
+        "issue_counts": issue_counts,
+        "issues": issues
+    }
+def duplicate_conflict_key(issue):
+
+    return (
+        f"{issue.get('excel_row')}|"
+        f"{issue.get('form')}|"
+        f"{issue.get('term')}|"
+        f"{issue.get('subject')}|"
+        f"{issue.get('admission_number')}"
+    )
+
+
+def apply_duplicate_subject_resolutions(
+    raw_df,
+    quality_report,
+    resolutions
+):
+    """
+    Consolidate duplicate subject columns.
+
+    Automatically handles identical values and blanks.
+    Requires an explicit decision for conflicting values.
+
+    resolutions format:
+    {
+        conflict_key: {"source_column": "f2t1english"}
+    }
+
+    or:
+
+    {
+        conflict_key: {"manual_value": 67}
+    }
+    """
+
+    corrected_df = raw_df.copy()
+
+    issues = quality_report.get("issues", [])
+
+    duplicate_groups = [
+        issue for issue in issues
+        if issue.get("type") == "duplicate_subject_columns"
+    ]
+
+    if not duplicate_groups:
+        return corrected_df, []
+
+    # ---------------------------------------------
+    # HELPER: IDENTIFY BLANK VALUES
+    # ---------------------------------------------
+
+    def is_blank(value):
+
+        if pd.isna(value):
+            return True
+
+        return str(value).strip() == ""
+
+    # ---------------------------------------------
+    # HELPER: COMPARE VALUES
+    # ---------------------------------------------
+
+    def value_key(value):
+
+        if is_blank(value):
+            return None
+
+        numeric = pd.to_numeric(
+            value,
+            errors="coerce"
+        )
+
+        if not pd.isna(numeric):
+            return ("number", round(float(numeric), 8))
+
+        return ("text", str(value).strip().casefold())
+
+    # ---------------------------------------------
+    # PREPARE CONFLICT LOOKUP
+    # ---------------------------------------------
+
+    conflict_lookup = {}
+
+    for issue in issues:
+
+        if issue.get("type") == "duplicate_subject_conflict":
+
+            conflict_lookup[
+                duplicate_conflict_key(issue)
+            ] = issue
+
+    planned_updates = []
+    audit_log = []
+    unresolved = []
+
+    # ---------------------------------------------
+    # PROCESS EACH DUPLICATE SUBJECT GROUP
+    # ---------------------------------------------
+
+    for group in duplicate_groups:
+
+        columns = group.get("columns", [])
+
+        columns = [
+            column for column in columns
+            if column in corrected_df.columns
+        ]
+
+        if len(columns) < 2:
+            continue
+
+        primary_column = columns[0]
+
+        for row_position in range(len(corrected_df)):
+
+            row = corrected_df.iloc[row_position]
+
+            original_values = {
+                column: row[column]
+                for column in columns
+                if not is_blank(row[column])
+            }
+
+            if not original_values:
+                continue
+
+            populated_columns = list(
+                original_values.keys()
+            )
+
+            # -------------------------------------
+            # CASE 1: ONLY ONE POPULATED COLUMN
+            # -------------------------------------
+
+            if len(populated_columns) == 1:
+
+                selected_column = populated_columns[0]
+
+                chosen_value = original_values[
+                    selected_column
+                ]
+
+                action = "automatic_single_value"
+
+            else:
+
+                comparison_keys = {
+                    value_key(value)
+                    for value in original_values.values()
+                }
+
+                # ---------------------------------
+                # CASE 2: DUPLICATE VALUES IDENTICAL
+                # ---------------------------------
+
+                if len(comparison_keys) == 1:
+
+                    selected_column = populated_columns[0]
+
+                    chosen_value = original_values[
+                        selected_column
+                    ]
+
+                    action = "automatic_identical_values"
+
+                else:
+
+                    # -----------------------------
+                    # CASE 3: CONFLICT NEEDS REVIEW
+                    # -----------------------------
+
+                    conflict_issue = {
+                        "excel_row": row_position + 2,
+                        "form": group.get("form"),
+                        "term": group.get("term"),
+                        "subject": group.get("subject"),
+                        "admission_number": "",
+                    }
+
+                    admission_columns = [
+                        column for column in corrected_df.columns
+                        if any(
+                            key in str(column).lower()
+                            for key in [
+                                "admission",
+                                "adm_no",
+                                "admno",
+                                "student_id",
+                                "student id",
+                                "registration",
+                                "reg_no",
+                                "reg no"
+                            ]
+                        )
+                    ]
+
+                    if admission_columns:
+
+                        admission_value = row[
+                            admission_columns[0]
+                        ]
+
+                        if not is_blank(admission_value):
+
+                            conflict_issue["admission_number"] = str(
+                                admission_value
+                            ).strip()
+
+                            if re.fullmatch(
+                                r"\d+\.0",
+                                conflict_issue["admission_number"]
+                            ):
+
+                                conflict_issue[
+                                    "admission_number"
+                                ] = conflict_issue[
+                                    "admission_number"
+                                ][:-2]
+
+                    conflict_key = duplicate_conflict_key(
+                        conflict_issue
+                    )
+
+                    decision = resolutions.get(
+                        conflict_key
+                    )
+
+                    if not decision:
+
+                        unresolved.append(conflict_key)
+                        continue
+
+                    selected_column = decision.get(
+                        "source_column"
+                    )
+
+                    if selected_column in populated_columns:
+
+                        chosen_value = original_values[
+                            selected_column
+                        ]
+
+                        action = "manual_source_selection"
+
+                    elif "manual_value" in decision:
+
+                        chosen_value = pd.to_numeric(
+                            decision["manual_value"],
+                            errors="coerce"
+                        )
+
+                        if (
+                            pd.isna(chosen_value)
+                            or chosen_value < 0
+                            or chosen_value > 100
+                        ):
+
+                            raise ValueError(
+                                f"Invalid correction for "
+                                f"Excel row {row_position + 2}, "
+                                f"subject {group.get('subject')}. "
+                                "A manually entered mark must be "
+                                "between 0 and 100."
+                            )
+
+                        selected_column = "Manual correction"
+
+                        action = "manual_value_correction"
+
+                    else:
+
+                        raise ValueError(
+                            f"Invalid resolution for Excel row "
+                            f"{row_position + 2}, "
+                            f"subject {group.get('subject')}."
+                        )
+
+            # -------------------------------------
+            # RECORD THE PROPOSED CORRECTION
+            # -------------------------------------
+
+            planned_updates.append({
+                "row_position": row_position,
+                "primary_column": primary_column,
+                "value": chosen_value
+            })
+
+            audit_log.append({
+                "excel_row": row_position + 2,
+                "form": group.get("form"),
+                "term": group.get("term"),
+                "subject": group.get("subject"),
+                "original_columns": columns,
+                "original_values": original_values,
+                "selected_source": selected_column,
+                "final_value": chosen_value,
+                "action": action
+            })
+
+    # ---------------------------------------------
+    # NEVER APPLY PARTIAL RESOLUTIONS
+    # ---------------------------------------------
+
+    if unresolved:
+
+        raise ValueError(
+            f"{len(unresolved)} duplicate conflicts "
+            "still require a decision. No corrections "
+            "have been applied."
+        )
+
+    # ---------------------------------------------
+    # APPLY CORRECTIONS TO A COPY OF THE WORKBOOK
+    # ---------------------------------------------
+
+    for update in planned_updates:
+
+        row_index = corrected_df.index[
+            update["row_position"]
+        ]
+
+        corrected_df.at[
+            row_index,
+            update["primary_column"]
+        ] = update["value"]
+
+    # ---------------------------------------------
+    # REMOVE RESOLVED DUPLICATE COLUMNS
+    # ---------------------------------------------
+
+    columns_to_remove = set()
+
+    for group in duplicate_groups:
+
+        columns = group.get("columns", [])
+
+        for duplicate_column in columns[1:]:
+
+            if duplicate_column in corrected_df.columns:
+                columns_to_remove.add(duplicate_column)
+
+    if columns_to_remove:
+
+        corrected_df = corrected_df.drop(
+            columns=list(columns_to_remove)
+        )
+
+    return corrected_df, audit_log
 
 
 def prepare_data(raw_df, selected_term):
@@ -4167,7 +5226,6 @@ def prepare_data(raw_df, selected_term):
         "analysis_term": selected_term,
         "analysis_term_label": format_term_label(selected_term),
     }
-
 
 
 
@@ -5422,6 +6480,305 @@ if st.session_state.get("user_role") in ["admin", "principal"]:
                     st.error(
                         f"Secure key registration failed: {e}"
                     )
+                    
+# ============================================================
+# EXCEL RESULTS - MASTER REGISTRY RECONCILIATION
+# ============================================================
+
+def reconcile_results_with_registry(raw_df, selected_term):
+
+    # Rebuild the selected examination analysis
+    preview = prepare_data(raw_df, selected_term)
+
+    preview_df = preview["df"]
+
+    admission_col = preview.get("admission_col")
+    name_col = preview.get("name_col")
+    stream_col = preview.get("stream_col")
+    average_col = preview.get("target_rank_col")
+
+    if not admission_col:
+        raise ValueError(
+            "The uploaded Excel file has no recognised "
+            "Admission Number column."
+        )
+
+    if not average_col:
+        raise ValueError(
+            "Could not identify the selected examination average column."
+        )
+
+    # Standardise admission numbers for comparison
+    def clean_admission(value):
+
+        if pd.isna(value):
+            return ""
+
+        value = str(value).strip()
+
+        # Convert Excel numeric values such as 913.0 to 913
+        if value.endswith(".0"):
+            value = value[:-2]
+
+        return value
+
+    # Standardise stream names
+    def clean_stream(value):
+
+        value = str(value).strip().upper()
+
+        if value.startswith("EAST"):
+            return "E"
+
+        if value.startswith("SOUTH"):
+            return "S"
+
+        if value.startswith("WEST"):
+            return "W"
+
+        if value in ["E", "S", "W"]:
+            return value
+
+        return ""
+
+    # Determine the form represented by the selected term
+    import re
+
+    form_match = re.search(
+        r"[yf]([1-4])t",
+        str(selected_term).lower()
+    )
+
+    if not form_match:
+        raise ValueError(
+            "Could not determine the form from the selected term."
+        )
+
+    selected_form = form_match.group(1)
+
+    # Only consider students with a recorded average
+    active_rows = preview_df[
+        pd.to_numeric(
+            preview_df[average_col],
+            errors="coerce"
+        ).notna()
+    ].copy()
+
+    
+    # ------------------------------------------------
+    # FETCH ONLY RELEVANT REGISTRY RECORDS
+    # ------------------------------------------------
+
+    registry_client = get_school_privileged_client()
+
+    # Collect admission numbers from uploaded examination records
+    uploaded_admissions = set()
+
+    for _, row in active_rows.iterrows():
+
+        admission = clean_admission(
+            row.get(admission_col)
+        )
+
+        if admission:
+            uploaded_admissions.add(admission)
+
+    uploaded_admissions_list = sorted(
+        uploaded_admissions
+    )
+
+    # Query 1: Fetch only students appearing in the Excel file
+    if uploaded_admissions_list:
+
+        registry_result = (
+            registry_client.table("students")
+            .select(
+                "username, student_full_name, class_name"
+            )
+            .in_("username", uploaded_admissions_list)
+            .execute()
+        )
+
+        registry_rows = registry_result.data or []
+
+    else:
+        registry_rows = []
+
+    # Build admission-number lookup
+    registry_by_admission = {}
+
+    for student in registry_rows:
+
+        admission = clean_admission(
+            student.get("username")
+        )
+
+        if admission:
+            registry_by_admission[admission] = student
+
+    # Query 2: Fetch only the selected form's registered students
+    expected_roster_result = (
+        registry_client.table("students")
+        .select(
+            "username, student_full_name, class_name"
+        )
+        .ilike(
+            "class_name",
+            f"Form {selected_form}%"
+        )
+        .execute()
+    )
+
+    expected_roster_rows = (
+        expected_roster_result.data or []
+    )
+
+
+    matched = []
+    unknown = []
+    missing_admission = []
+    stream_mismatches = []
+
+    
+
+    for _, row in active_rows.iterrows():
+
+        admission = clean_admission(
+            row.get(admission_col)
+        )
+
+        student_name = (
+            str(row.get(name_col, ""))
+            if name_col else ""
+        )
+
+        excel_stream = (
+            clean_stream(row.get(stream_col))
+            if stream_col else ""
+        )
+
+        if not admission:
+
+            missing_admission.append({
+                "Student Name": student_name,
+                "Excel Stream": excel_stream
+            })
+
+            continue
+
+        
+
+        registered_student = registry_by_admission.get(
+            admission
+        )
+
+        if not registered_student:
+
+            unknown.append({
+                "Admission Number": admission,
+                "Student Name": student_name,
+                "Excel Stream": excel_stream
+            })
+
+            continue
+
+        matched.append({
+            "Admission Number": admission,
+            "Student Name": registered_student.get(
+                "student_full_name"
+            ),
+            "Registered Class": registered_student.get(
+                "class_name"
+            )
+        })
+
+        # Check stream only when the selected term's form
+        # matches the student's currently registered form.
+        class_match = re.search(
+            r"form\s*([1-4])\s*(east|south|west)",
+            str(
+                registered_student.get("class_name", "")
+            ).lower()
+        )
+
+        if class_match:
+
+            registered_form = class_match.group(1)
+            registered_stream = (
+                class_match.group(2)[0].upper()
+            )
+
+            if (
+                registered_form == selected_form
+                and excel_stream
+                and excel_stream != registered_stream
+            ):
+
+                stream_mismatches.append({
+                    "Admission Number": admission,
+                    "Student Name": student_name,
+                    "Excel Stream": excel_stream,
+                    "Registered Stream": registered_stream
+                })
+
+    # Identify registry students missing from this upload.
+    # This is reliable only when the selected form matches
+    # the students' current registered form.
+    expected_students = []
+
+    for student in expected_roster_rows:
+
+        admission = clean_admission(
+            student.get("username")
+        )
+
+        class_match = re.search(
+            r"form\s*([1-4])\s*(east|south|west)",
+            str(student.get("class_name", "")).lower()
+        )
+
+        if (
+            class_match
+            and class_match.group(1) == selected_form
+        ):
+
+            expected_students.append({
+                "Admission Number": admission,
+                "Student Name": student.get(
+                    "student_full_name"
+                ),
+                "Class": student.get("class_name")
+            })
+
+    missing_students = []
+
+    # Compare the current roster only when the selected
+    # form corresponds to the current registry class.
+    if expected_students:
+
+        for student in expected_students:
+
+            if (
+                student["Admission Number"]
+                not in uploaded_admissions
+            ):
+
+                missing_students.append(student)
+
+    return {
+        "matched": matched,
+        "unknown": unknown,
+        "missing_admission": missing_admission,
+        "stream_mismatches": stream_mismatches,
+        "missing_students": missing_students,
+        "selected_form": selected_form,
+        "can_load": (
+            len(unknown) == 0
+            and len(missing_admission) == 0
+            and len(stream_mismatches) == 0
+        )
+    }
+
 
 
 # ============================================================
@@ -5444,6 +6801,348 @@ else:
 if uploaded:
     try:
         raw = pd.read_excel(uploaded)
+                # --------------------------------------------
+        # RESULTS DATA QUALITY VALIDATION
+        # --------------------------------------------
+
+        quality_report = validate_results_workbook(raw)
+
+        summary = quality_report["summary"]
+
+        st.subheader("📋 Results Data Quality Report")
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        col1.metric(
+            "Students checked",
+            summary["rows_checked"]
+        )
+
+        col2.metric(
+            "Subject columns",
+            summary["subject_columns"]
+        )
+
+        col3.metric(
+            "Invalid marks",
+            summary["invalid_marks"]
+        )
+
+        col4.metric(
+            "Issues detected",
+            summary["issues_found"]
+        )
+
+        st.write(
+            "Duplicate subject conflicts:",
+            summary["duplicate_subject_conflicts"]
+        )
+
+        st.write(
+            "Missing admission numbers:",
+            quality_report["issue_counts"].get(
+                "missing_admission_number", 0
+            )
+        )
+        
+        st.write(
+            "Duplicate admission numbers:",
+            summary["duplicate_admission_numbers"]
+        )
+
+        if quality_report["issues"]:
+
+            issue_df = pd.DataFrame(
+                quality_report["issues"]
+            )
+                        # Display duplicate subject conflicts separately
+            conflict_df = issue_df[
+                issue_df["type"] == "duplicate_subject_conflict"
+            ]
+
+            if not conflict_df.empty:
+
+                st.subheader("🔍 Duplicate Subject Conflict Details")
+
+                conflict_display = [
+                    "excel_row",
+                    "admission_number",
+                    "student_name",
+                    "form",
+                    "term",
+                    "subject",
+                    "columns",
+                    "values"
+                ]
+
+                st.dataframe(
+                    conflict_df[conflict_display],
+                    use_container_width=True,
+                    hide_index=True
+                )
+                            # ============================================
+            # DUPLICATE MARKS REVIEW INTERFACE
+            # ============================================
+
+            st.subheader("🛠️ Resolve Duplicate Subject Marks")
+
+            conflict_issues = [
+                issue
+                for issue in quality_report["issues"]
+                if issue.get("type") == "duplicate_subject_conflict"
+            ]
+
+            resolutions = {}
+
+            resolved_count = 0
+
+            # Group conflicts by form, term and subject
+            conflict_groups = {}
+
+            for issue in conflict_issues:
+
+                group_key = (
+                    issue.get("form"),
+                    issue.get("term"),
+                    issue.get("subject")
+                )
+
+                conflict_groups.setdefault(
+                    group_key,
+                    []
+                ).append(issue)
+
+            st.info(
+                f"{len(conflict_issues)} conflicting marks "
+                "require review. Identical values and blank "
+                "duplicates will be handled automatically."
+            )
+
+            for group_key, group_issues in conflict_groups.items():
+
+                form_no, term_no, subject = group_key
+
+                with st.expander(
+                    f"Form {form_no} Term {term_no} — "
+                    f"{subject.title()} "
+                    f"({len(group_issues)} conflicts)"
+                ):
+
+                    for issue in group_issues:
+
+                        conflict_key = duplicate_conflict_key(
+                            issue
+                        )
+
+                        student_name = issue.get(
+                            "student_name",
+                            "Unknown Student"
+                        )
+
+                        admission = issue.get(
+                            "admission_number",
+                            ""
+                        )
+
+                        values = issue.get("values", {})
+
+                        st.markdown(
+                            f"**{student_name}** "
+                            f"(Admission No. {admission})"
+                        )
+
+                        st.write("Original marks:", values)
+
+                        option_to_column = {}
+
+                        options = [
+                            "-- Select the verified mark --"
+                        ]
+
+                        for column, value in values.items():
+
+                            numeric_value = pd.to_numeric(
+                                value,
+                                errors="coerce"
+                            )
+
+                            # Do not offer invalid marks
+                            # as selectable corrections.
+                            if (
+                                pd.isna(numeric_value)
+                                or numeric_value < 0
+                                or numeric_value > 100
+                            ):
+                                continue
+
+                            label = (
+                                f"Use {column} — "
+                                f"{numeric_value:g}"
+                            )
+
+                            options.append(label)
+
+                            option_to_column[label] = column
+
+                        options.append(
+                            "Enter a verified correction"
+                        )
+
+                        selected = st.selectbox(
+                            "Choose the correct mark",
+                            options,
+                            key=f"duplicate_review_{conflict_key}"
+                        )
+
+                        if selected in option_to_column:
+
+                            resolutions[conflict_key] = {
+                                "source_column":
+                                    option_to_column[selected]
+                            }
+
+                            resolved_count += 1
+
+                        elif selected == "Enter a verified correction":
+
+                            manual_value = st.text_input(
+                                "Enter verified mark (0–100)",
+                                key=f"manual_review_{conflict_key}",
+                                placeholder="Enter confirmed mark"
+                            )
+
+                            if manual_value.strip():
+
+                                try:
+
+                                    manual_number = float(
+                                        manual_value
+                                    )
+
+                                    if (
+                                        0 <= manual_number <= 100
+                                        and manual_number.is_integer()
+                                            or
+                                        (
+                                            0 <= manual_number <= 100
+                                            and not pd.isna(manual_number)
+                                        )
+                                    ):
+
+                                        resolutions[conflict_key] = {
+                                            "manual_value": manual_number
+                                        }
+
+                                        resolved_count += 1
+
+                                    else:
+
+                                        st.error(
+                                            "Enter a valid mark "
+                                            "between 0 and 100."
+                                        )
+
+                                except ValueError:
+
+                                    st.error(
+                                        "The correction must be numeric."
+                                    )
+
+                        st.divider()
+
+            # ============================================
+            # REVIEW PROGRESS
+            # ============================================
+
+            st.write(
+                f"Reviewed conflicts: "
+                f"{resolved_count} / {len(conflict_issues)}"
+            )
+
+            all_conflicts_resolved = (
+                resolved_count == len(conflict_issues)
+            )
+
+            if not all_conflicts_resolved:
+
+                st.warning(
+                    "Please resolve all conflicting marks "
+                    "before preparing the corrected workbook."
+                )
+
+            # ============================================
+            # PREPARE CORRECTED WORKBOOK
+            # ============================================
+
+            if st.button(
+                "Prepare Corrected Results",
+                type="primary",
+                disabled=not all_conflicts_resolved
+            ):
+
+                try:
+
+                    corrected_df, correction_audit = (
+                        apply_duplicate_subject_resolutions(
+                            raw_df=raw,
+                            quality_report=quality_report,
+                            resolutions=resolutions
+                        )
+                    )
+
+                    st.session_state[
+                        "reviewed_results_df"
+                    ] = corrected_df
+
+                    st.session_state[
+                        "results_correction_audit"
+                    ] = correction_audit
+
+                    st.success(
+                        "Duplicate subject conflicts have "
+                        "been resolved in a working copy."
+                    )
+
+                    st.write(
+                        f"Corrections recorded: "
+                        f"{len(correction_audit)}"
+                    )
+
+                    st.dataframe(
+                        corrected_df.head(15),
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    st.info(
+                        "This is a preview only. The original "
+                        "workbook, current results and archive "
+                        "have not been changed."
+                    )
+
+                except Exception as exc:
+
+                    st.error(
+                        f"Could not prepare corrected results: {exc}"
+                    )
+
+            st.dataframe(
+                issue_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            if not quality_report["valid"]:
+                st.warning(
+                    "The workbook contains issues requiring review. "
+                    "No automatic corrections have been made."
+                )
+
+        else:
+
+            st.success(
+                "No data-quality issues were detected."
+            )
         _, _, _, detected_terms, _ = detect_columns(raw)
         if detected_terms:
             selected_term = st.sidebar.selectbox(
@@ -5454,12 +7153,150 @@ if uploaded:
     key="school_academic_term_selector"
 )
             
-            if st.sidebar.button("Load / Analyse Results", type="primary", use_container_width=True):
+            
+            # ------------------------------------------------
+            # MASTER REGISTRY RECONCILIATION
+            # ------------------------------------------------
+
+            reconciliation = reconcile_results_with_registry(
+                raw,
+                selected_term
+            )
+
+            st.subheader("🔍 Student Registry Verification")
+
+            col1, col2, col3 = st.columns(3)
+
+            with col1:
+                st.metric(
+                    "Matched Students",
+                    len(reconciliation["matched"])
+                )
+
+            with col2:
+                st.metric(
+                    "Unknown Students",
+                    len(reconciliation["unknown"])
+                )
+
+            with col3:
+                st.metric(
+                    "Missing Admission Numbers",
+                    len(reconciliation["missing_admission"])
+                )
+
+            if reconciliation["unknown"]:
+
+                st.error(
+                    "Some students in the Excel file do not "
+                    "exist in the Master Student Registry."
+                )
+
+                st.dataframe(
+                    pd.DataFrame(reconciliation["unknown"]),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            if reconciliation["missing_admission"]:
+
+                st.error(
+                    "Some students with examination averages "
+                    "have no admission number."
+                )
+
+                st.dataframe(
+                    pd.DataFrame(
+                        reconciliation["missing_admission"]
+                    ),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            if reconciliation["stream_mismatches"]:
+
+                st.error(
+                    "Some students have streams that do not "
+                    "match their registered streams."
+                )
+
+                st.dataframe(
+                    pd.DataFrame(
+                        reconciliation["stream_mismatches"]
+                    ),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            if reconciliation["missing_students"]:
+
+                st.warning(
+                    f"{len(reconciliation['missing_students'])} "
+                    "registered students have no results in this upload. "
+                    "They may have been absent or their marks may be missing."
+                )
+
+                with st.expander("View students missing from upload"):
+
+                    st.dataframe(
+                        pd.DataFrame(
+                            reconciliation["missing_students"]
+                        ),
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+            if not reconciliation["can_load"]:
+
+                st.error(
+                    "Results cannot be loaded until unknown "
+                    "students, missing admission numbers and "
+                    "stream mismatches are corrected."
+                )
+
+            else:
+
+                st.success(
+                    "Student admission numbers have been "
+                    "verified against the Master Student Registry."
+                )
+
+            # ------------------------------------------------
+            # LOAD VERIFIED RESULTS
+            # ------------------------------------------------
+
+            if st.sidebar.button(
+                "Load / Analyse Results",
+                type="primary",
+                use_container_width=True,
+                disabled=not reconciliation["can_load"]
+            ):
+
                 st.session_state.raw_data = raw.copy()
                 st.session_state.data = prepare_data(raw, selected_term)
                 st.session_state.raw_file_name = uploaded.name
+
+                # Save as current results for existing dashboards
                 save_results_store(raw)
-                st.rerun()
+                
+                # Save a permanent archive copy
+                archive_saved = save_results_archive(
+                    raw_df=raw,
+                    dataset_label=selected_term,
+                    source_file_name=uploaded.name,
+                    detected_terms=detected_terms,
+                    uploaded_by=st.session_state.get("username", "admin"),
+                    analysis_term=selected_term
+                )
+                
+                if archive_saved:
+                    st.sidebar.success("Results loaded and archived successfully.")
+                else:
+                    st.sidebar.warning(
+                        "Results loaded, but archive saving failed."
+                    )
+                
+                
         else:
             st.sidebar.error("No term columns were detected.")
     except Exception as exc:
@@ -5529,15 +7366,14 @@ if st.session_state.user_role == "it_officer":
 elif st.session_state.user_role == "clerk":
     nav_items = ["💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Change Password", "❓ Help & Guides"]
 elif st.session_state.user_role == "exams":
-    nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "Settings", "❓ Help & Guides"]
+    nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Results Archive", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "Settings", "❓ Help & Guides"]
 elif st.session_state.user_role == "student":
     nav_items = ["My Dashboard", "Learning Centre", "Online Tests & Quizzes", "My Profile", "Change Password", "❓ Help & Guides"]
 elif st.session_state.user_role == "parent":
     nav_items = ["Parent Portal", "Change Password", "❓ Help & Guides"]
 elif st.session_state.user_role == "teacher":
     nav_items = ["Dashboard", "Students", "Academic Results", "Reports", "Learning Centre", "Online Tests & Quizzes", "Settings", "❓ Help & Guides"]
-else:
-    nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Settings", "❓ Help & Guides"]
+nav_items = ["Dashboard", "Students", "Student Records", "Academic Results", "Results Archive", "Streams", "Master Merit List", "Analytics", "Reports", "Learning Centre", "Online Tests & Quizzes", "📅 Timetable", "🤖 Timetable Advisor", "🤖 AI Advisor", "📊 Teacher Load Report", "💰 Fee Structure", "💵 Record Payment", "📒 Student Ledger", "📊 Fee Reports", "Settings", "❓ Help & Guides"]
 
     
 # --------------------------------------------------
@@ -5579,6 +7415,7 @@ if st.sidebar.button("Sign out", use_container_width=True):
 
 if st.session_state.data is None and st.session_state.user_role not in ["student", "parent"]:
     SETUP_PAGES_WITHOUT_DATA = {
+        "Results Archive",
         "Settings",
         "❓ Help & Guides",
         "Change Password",
@@ -7940,58 +9777,306 @@ elif page == "Academic Results":
         allowed = []
 
         try:
-            students_in_class = (
-                supabase.table("students")
-                .select("username")
-                .eq("class_name", assigned_class)
-                .execute()
-                .data or []
+            registry_client = get_school_privileged_client()
+
+            # ---------------------------------------------
+            # FETCH THE MASTER STUDENT REGISTRY IN BATCHES
+            # ---------------------------------------------
+            registry_rows = []
+            page_size = 500
+            start = 0
+
+            while True:
+
+                registry_result = (
+                    registry_client.table("students")
+                    .select(
+                        "username, student_full_name, class_name"
+                    )
+                    .range(start, start + page_size - 1)
+                    .execute()
+                )
+
+                batch = registry_result.data or []
+
+                registry_rows.extend(batch)
+
+                if len(batch) < page_size:
+                    break
+
+                start += page_size
+
+            # ---------------------------------------------
+            # NORMALISE CLASS NAMES BEFORE MATCHING
+            # ---------------------------------------------
+            target_class = " ".join(
+                str(assigned_class).split()
+            ).casefold()
+
+            students_in_class = [
+                student
+                for student in registry_rows
+                if " ".join(
+                    str(student.get("class_name") or "").split()
+                ).casefold() == target_class
+            ]
+
+            # ---------------------------------------------
+            # BUILD ADMISSION NUMBER LIST
+            # ---------------------------------------------
+            allowed = [
+                str(student["username"]).strip()
+                for student in students_in_class
+                if student.get("username") is not None
+            ]
+
+            st.write(
+                "DEBUG — Assigned class:",
+                repr(assigned_class)
             )
 
-            allowed = [
-                str(s["username"]).strip()
-                for s in students_in_class
-                if s.get("username")
-            ]
+            st.write(
+                "DEBUG — Total registry records:",
+                len(registry_rows)
+            )
+
+            st.write(
+                "DEBUG — Students in assigned class:",
+                len(students_in_class)
+            )
 
         except Exception as e:
-            st.warning(f"Could not retrieve student registry: {e}")
-
-        if "admission_col" in data and allowed:
-
-            class_df = df[
-                df[data["admission_col"]]
-                .astype(str)
-                .str.strip()
-                .isin(allowed)
-            ]
-
-        elif "stream_col" in data:
-
-            class_df = df[
-                df[data["stream_col"]]
-                .astype(str)
-                .str.strip()
-                .str.lower()
-                == str(assigned_class).strip().lower()
-            ]
-
-        else:
-            st.error("Cannot identify the student class column.")
+            st.error(f"Could not retrieve student registry: {e}")
             st.stop()
 
-        if class_df.empty:
-            st.warning(f"No students found in {assigned_class}.")
+                # --------------------------------------------------------
+        # BUILD CLASS REVIEW FROM MASTER STUDENT REGISTRY
+        # AND MATCH RESULTS USING ADMISSION NUMBERS
+        # --------------------------------------------------------
+
+        import re
+
+        if not students_in_class:
+            st.warning(
+                f"No students found in the registry for {assigned_class}."
+            )
             st.stop()
 
-        display_cols = (
-            [data["name_col"]] + data["subject_cols"]
+        admission_col = data.get("admission_col")
+
+        if not admission_col or admission_col not in df.columns:
+            st.error(
+                "The admission number column could not be identified "
+                "in the uploaded results."
+            )
+            st.stop()
+
+        # ---------------------------------------------
+        # DETERMINE FORM FROM ASSIGNED CLASS
+        # ---------------------------------------------
+
+        form_match = re.search(
+            r"form\s*([1-4])",
+            str(assigned_class),
+            re.IGNORECASE
         )
 
-        display_cols = [
-            c for c in display_cols
-            if c in class_df.columns
-        ]
+        if not form_match:
+            st.error("Could not determine the teacher's assigned form.")
+            st.stop()
+
+        form_number = form_match.group(1)
+
+        # ---------------------------------------------
+        # DETERMINE TERM FROM CURRENT ANALYSIS TERM
+        # ---------------------------------------------
+
+        analysis_term = str(data.get("analysis_term") or "")
+
+        term_match = re.search(
+            r"t([1-3])$",
+            analysis_term.lower()
+        )
+
+        if not term_match:
+            current_term = st.session_state.get(
+                "current_term",
+                "Term 1"
+            )
+
+            term_match = re.search(
+                r"([1-3])",
+                str(current_term)
+            )
+
+        if not term_match:
+            st.error("Could not determine the current examination term.")
+            st.stop()
+
+        term_number = term_match.group(1)
+
+        # ---------------------------------------------
+        # IDENTIFY SUBJECT COLUMNS FOR THIS FORM/TERM
+        # ---------------------------------------------
+
+        result_pattern = re.compile(
+            rf"^f{form_number}t{term_number}",
+            re.IGNORECASE
+        )
+
+        result_columns = []
+
+        for column in df.columns:
+
+            column_name = str(column)
+
+            if (
+                result_pattern.match(column_name)
+                and not re.search(
+                    r"(?:totals?|_avg)(?:\.\d+)?$",
+                    column_name,
+                    re.IGNORECASE
+                )
+            ):
+                result_columns.append(column)
+
+        # ---------------------------------------------
+        # NORMALISE ADMISSION NUMBERS
+        # ---------------------------------------------
+
+        def normalise_admission(value):
+
+            if pd.isna(value):
+                return ""
+
+            value = str(value).strip()
+
+            if re.fullmatch(r"\d+\.0", value):
+                value = value[:-2]
+
+            return value
+
+        # ---------------------------------------------
+        # BUILD COMPLETE CLASS ROSTER
+        # ---------------------------------------------
+
+        roster_df = pd.DataFrame(students_in_class).copy()
+
+        roster_df["admission_number"] = (
+            roster_df["username"].apply(normalise_admission)
+        )
+
+        roster_df["student_name"] = (
+            roster_df["student_full_name"]
+            .fillna("Unknown Student")
+            .astype(str)
+        )
+
+        roster_df["_admission_match"] = (
+            roster_df["admission_number"]
+        )
+
+        # ---------------------------------------------
+        # PREPARE EXAMINATION RESULTS
+        # ---------------------------------------------
+
+        if result_columns:
+
+            results_df = df[
+                [admission_col] + result_columns
+            ].copy()
+
+            results_df["_admission_match"] = (
+                results_df[admission_col]
+                .apply(normalise_admission)
+            )
+
+            results_df = results_df[
+                results_df["_admission_match"] != ""
+            ]
+
+            results_df = results_df.drop(
+                columns=[admission_col]
+            )
+
+            # Combine duplicate admission rows using
+            # the first available non-empty mark per subject.
+            results_df = (
+                results_df
+                .groupby(
+                    "_admission_match",
+                    as_index=False,
+                    sort=False
+                )[result_columns]
+                .first()
+            )
+
+        else:
+
+            results_df = pd.DataFrame(
+                columns=["_admission_match"]
+            )
+
+        # ---------------------------------------------
+        # MATCH RESULTS TO THE COMPLETE CLASS ROSTER
+        # ---------------------------------------------
+
+        class_df = roster_df.merge(
+            results_df,
+            on="_admission_match",
+            how="left"
+        )
+
+        class_df = class_df.sort_values(
+            by="student_name"
+        ).reset_index(drop=True)
+
+        # ---------------------------------------------
+        # DISPLAY CLASS RESULTS
+        # ---------------------------------------------
+
+        display_cols = (
+            ["admission_number", "student_name"]
+            + result_columns
+        )
+
+        class_df = class_df.rename(
+            columns={
+                "admission_number": "Admission No.",
+                "student_name": "Student Name"
+            }
+        )
+
+        display_cols = (
+            ["Admission No.", "Student Name"]
+            + result_columns
+        )
+
+        st.caption(
+            f"{len(class_df)} registered students | "
+            f"Form {form_number} | Term {term_number}"
+        )
+
+        if result_columns:
+
+            students_with_marks = (
+                class_df[result_columns]
+                .notna()
+                .any(axis=1)
+                .sum()
+            )
+
+            st.caption(
+                f"{students_with_marks} students have marks "
+                f"recorded for this form and term."
+            )
+
+        else:
+
+            st.info(
+                "No examination columns were found for this form "
+                "and term. The registered student list is still displayed."
+            )
 
         st.dataframe(
             class_df[display_cols],
@@ -8063,10 +10148,12 @@ elif page == "Academic Results":
     # GET STUDENTS IN SELECTED CLASS
     # --------------------------------------------------------
     try:
+        registry_client = get_school_privileged_client()
+
         students_in_class = (
-            supabase.table("students")
-            .select("username, student_full_name")
-            .eq("class_name", selected_class)
+            registry_client.table("students")
+            .select("username, student_full_name, class_name")
+            .ilike("class_name", selected_class.strip())
             .execute()
             .data or []
         )
@@ -8219,7 +10306,7 @@ elif page == "Academic Results":
         rows = (
             marks_client.table("marks")
             .select("*")
-            .eq("class_name", selected_class)
+            .ilike("class_name", selected_class.strip())
             .eq("subject_name", selected_subject)
             .eq("term", term)
             .execute()
@@ -8817,7 +10904,7 @@ elif page == "Academic Results":
                     marks_client.table("marks")
                     .select("id, status")
                     .eq("student_username", str(adm).strip())
-                    .eq("class_name", selected_class)
+                    .ilike("class_name", selected_class.strip())
                     .eq("subject_name", selected_subject)
                     .eq("term", term)
                     .execute()
@@ -9022,6 +11109,409 @@ elif page == "Analytics":
     st.subheader("Stream average comparison")
     stream_means = df.groupby(stream_col)[target].mean().sort_values(ascending=False)
     st.bar_chart(stream_means)
+    # ============================================================
+# RESULTS ARCHIVE
+# ============================================================
+
+elif page == "Results Archive":
+
+    st.subheader("📚 Historical Results Analysis")
+
+    st.write(
+        "Select a previously archived examination to revisit "
+        "its academic performance analysis."
+    )
+
+    try:
+        archive_client = get_school_privileged_client()
+
+        archive_result = (
+            archive_client.table("results_archive")
+            .select("*")
+            .order("uploaded_at", desc=True)
+            .execute()
+        )
+
+        archive_rows = archive_result.data or []
+
+        if not archive_rows:
+
+            st.info(
+                "No archived examination datasets are available yet."
+            )
+
+        else:
+
+            archive_options = {
+                (
+                    f"{row.get('dataset_label', 'Dataset')} | "
+                    f"{row.get('source_file_name', 'Excel file')} | "
+                    f"{row.get('uploaded_at', '')}"
+                ): row
+                for row in archive_rows
+            }
+
+            selected_archive_label = st.selectbox(
+                "Choose historical examination",
+                list(archive_options.keys())
+            )
+
+            selected_archive = archive_options[
+                selected_archive_label
+            ]
+
+            # ------------------------------------------------
+            # RESTORE ARCHIVED DATA
+            # ------------------------------------------------
+
+            archived_records = json.loads(
+                selected_archive["data_json"]
+            )
+
+            archived_raw_df = pd.DataFrame(
+                archived_records
+            )
+
+            archived_term = (
+                selected_archive.get("analysis_term")
+                or selected_archive.get("dataset_label")
+            )
+
+            if not archived_term:
+
+                archived_terms = (
+                    selected_archive.get("detected_terms") or []
+                )
+
+                if archived_terms:
+                    archived_term = archived_terms[-1]
+
+            if not archived_term:
+
+                st.warning(
+                    "This archived dataset has no saved analysis term."
+                )
+
+                st.stop()
+
+            # ------------------------------------------------
+            # REBUILD HISTORICAL ANALYSIS
+            # ------------------------------------------------
+
+            historical_data = prepare_data(
+                archived_raw_df,
+                archived_term
+            )
+
+            historical_df = historical_data["df"]
+            
+            # ------------------------------------------------
+            # STUDENT SEARCH BY ADMISSION NUMBER
+            # ------------------------------------------------
+
+            st.subheader("🔎 Search Student by Admission Number")
+
+            historical_admission_col = (
+                historical_data.get("admission_col")
+            )
+
+            if historical_admission_col:
+
+                admission_search = st.text_input(
+                    "Enter Student Admission Number",
+                    placeholder="e.g. 913",
+                    key="historical_admission_search"
+                ).strip()
+
+                if admission_search:
+
+                    student_match = historical_df[
+                        historical_df[
+                            historical_admission_col
+                        ].astype(str).str.strip()
+                        == admission_search
+                    ]
+
+                    if not student_match.empty:
+
+                        st.success(
+                            f"Found {len(student_match)} matching record(s)."
+                        )
+
+                        st.dataframe(
+                            student_match,
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+                    else:
+
+                        st.warning(
+                            "No student with this admission number "
+                            "was found in the selected archived examination."
+                        )
+
+            else:
+
+                st.warning(
+                    "Admission number column was not detected "
+                    "in this archived dataset."
+                )
+
+            st.divider()
+
+
+            historical_average_col = (
+                historical_data["target_rank_col"]
+            )
+
+            historical_stream_col = (
+                historical_data["stream_col"]
+            )
+
+            historical_subject_cols = (
+                historical_data["subject_cols"]
+            )
+
+            historical_name_col = (
+                historical_data["name_col"]
+            )
+
+            st.divider()
+
+            st.subheader(
+                f"📊 Analysis: "
+                f"{historical_data['analysis_term_label']}"
+            )
+
+            st.caption(
+                f"Source file: "
+                f"{selected_archive.get('source_file_name', '')} | "
+                f"Uploaded: "
+                f"{selected_archive.get('uploaded_at', '')}"
+            )
+
+            # ------------------------------------------------
+            # HISTORICAL KPI SUMMARY
+            # ------------------------------------------------
+
+            historical_school_mean = (
+                historical_df[historical_average_col].mean()
+            )
+
+            historical_student_count = len(
+                historical_df
+            )
+
+            historical_stream_count = (
+                historical_df[historical_stream_col]
+                .nunique()
+            )
+
+            col1, col2, col3 = st.columns(3)
+
+            with col1:
+
+                st.metric(
+                    "Historical School Mean",
+                    f"{historical_school_mean:.2f}%"
+                )
+
+            with col2:
+
+                st.metric(
+                    "Students Analysed",
+                    historical_student_count
+                )
+
+            with col3:
+
+                st.metric(
+                    "Streams Analysed",
+                    historical_stream_count
+                )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # STREAM PERFORMANCE
+            # ------------------------------------------------
+
+            st.subheader("🏫 Stream Performance")
+
+            stream_summary = (
+                historical_df.groupby(
+                    historical_stream_col
+                )[historical_average_col]
+                .agg(["mean", "count"])
+                .reset_index()
+                .sort_values("mean", ascending=False)
+            )
+
+            stream_summary.columns = [
+                "Stream",
+                "Mean Score",
+                "Students"
+            ]
+
+            stream_summary["Mean Score"] = (
+                stream_summary["Mean Score"].round(2)
+            )
+
+            st.dataframe(
+                stream_summary,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.bar_chart(
+                stream_summary.set_index("Stream")[
+                    "Mean Score"
+                ]
+            )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # SUBJECT PERFORMANCE
+            # ------------------------------------------------
+
+            st.subheader("📚 Subject Performance")
+
+            if historical_subject_cols:
+
+                subject_summary = pd.DataFrame({
+                    "Subject": [
+                        clean_label(subject)
+                        for subject in historical_subject_cols
+                    ],
+                    "Mean Score": [
+                        historical_df[subject].mean()
+                        for subject in historical_subject_cols
+                    ],
+                    "Students": [
+                        historical_df[subject].count()
+                        for subject in historical_subject_cols
+                    ]
+                })
+
+                subject_summary["Mean Score"] = (
+                    subject_summary["Mean Score"].round(2)
+                )
+
+                subject_summary = subject_summary.sort_values(
+                    "Mean Score",
+                    ascending=False
+                )
+
+                st.dataframe(
+                    subject_summary,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                st.bar_chart(
+                    subject_summary.set_index("Subject")[
+                        "Mean Score"
+                    ]
+                )
+
+            else:
+
+                st.info(
+                    "No subject marks were detected for this examination."
+                )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # HISTORICAL MERIT LIST
+            # ------------------------------------------------
+
+            st.subheader("🏆 Historical Merit List")
+
+            merit_columns = [
+                historical_name_col,
+                historical_stream_col,
+                historical_average_col,
+                "overall_rank",
+                "stream_rank"
+            ]
+
+            historical_merit = (
+                historical_df[merit_columns]
+                .sort_values(
+                    historical_average_col,
+                    ascending=False
+                )
+                .copy()
+            )
+
+            historical_merit = historical_merit.rename(
+                columns={
+                    historical_name_col: "Student Name",
+                    historical_stream_col: "Stream",
+                    historical_average_col: "Average",
+                    "overall_rank": "Overall Rank",
+                    "stream_rank": "Stream Rank"
+                }
+            )
+
+            historical_merit["Average"] = (
+                historical_merit["Average"].round(2)
+            )
+
+            st.dataframe(
+                historical_merit,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # FULL HISTORICAL ANALYSIS DATA
+            # ------------------------------------------------
+
+            st.subheader(
+                "📋 Complete Historical Results Analysis"
+            )
+
+            st.write(
+                "This table contains the prepared examination "
+                "results, including student averages, rankings, "
+                "stream rankings, subject marks and term changes."
+            )
+
+            st.dataframe(
+                historical_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            # ------------------------------------------------
+            # DOWNLOAD HISTORICAL ANALYSIS
+            # ------------------------------------------------
+
+            historical_csv = historical_df.to_csv(
+                index=False
+            ).encode("utf-8")
+
+            st.download_button(
+                "⬇️ Download Historical Analysis (CSV)",
+                data=historical_csv,
+                file_name=(
+                    f"{historical_data['analysis_term']}_"
+                    "Historical_Analysis.csv"
+                ),
+                mime="text/csv"
+            )
+
+    except Exception as e:
+
+        st.error(
+            f"Could not reconstruct historical analysis: {e}"
+        )
 
 
 # ============================================================
