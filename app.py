@@ -8488,63 +8488,234 @@ elif page == "Academic Results":
             st.error(f"Could not retrieve student registry: {e}")
             st.stop()
 
-        if "admission_col" in data and allowed:
+                # --------------------------------------------------------
+        # BUILD CLASS REVIEW FROM MASTER STUDENT REGISTRY
+        # AND MATCH RESULTS USING ADMISSION NUMBERS
+        # --------------------------------------------------------
 
-            class_df = df[
-                df[data["admission_col"]]
-                .astype(str)
-                .str.strip()
-                .isin(allowed)
+        import re
+
+        if not students_in_class:
+            st.warning(
+                f"No students found in the registry for {assigned_class}."
+            )
+            st.stop()
+
+        admission_col = data.get("admission_col")
+
+        if not admission_col or admission_col not in df.columns:
+            st.error(
+                "The admission number column could not be identified "
+                "in the uploaded results."
+            )
+            st.stop()
+
+        # ---------------------------------------------
+        # DETERMINE FORM FROM ASSIGNED CLASS
+        # ---------------------------------------------
+
+        form_match = re.search(
+            r"form\s*([1-4])",
+            str(assigned_class),
+            re.IGNORECASE
+        )
+
+        if not form_match:
+            st.error("Could not determine the teacher's assigned form.")
+            st.stop()
+
+        form_number = form_match.group(1)
+
+        # ---------------------------------------------
+        # DETERMINE TERM FROM CURRENT ANALYSIS TERM
+        # ---------------------------------------------
+
+        analysis_term = str(data.get("analysis_term") or "")
+
+        term_match = re.search(
+            r"t([1-3])$",
+            analysis_term.lower()
+        )
+
+        if not term_match:
+            current_term = st.session_state.get(
+                "current_term",
+                "Term 1"
+            )
+
+            term_match = re.search(
+                r"([1-3])",
+                str(current_term)
+            )
+
+        if not term_match:
+            st.error("Could not determine the current examination term.")
+            st.stop()
+
+        term_number = term_match.group(1)
+
+        # ---------------------------------------------
+        # IDENTIFY SUBJECT COLUMNS FOR THIS FORM/TERM
+        # ---------------------------------------------
+
+        result_pattern = re.compile(
+            rf"^f{form_number}t{term_number}",
+            re.IGNORECASE
+        )
+
+        result_columns = []
+
+        for column in df.columns:
+
+            column_name = str(column)
+
+            if (
+                result_pattern.match(column_name)
+                and not re.search(
+                    r"(?:totals?|_avg)(?:\.\d+)?$",
+                    column_name,
+                    re.IGNORECASE
+                )
+            ):
+                result_columns.append(column)
+
+        # ---------------------------------------------
+        # NORMALISE ADMISSION NUMBERS
+        # ---------------------------------------------
+
+        def normalise_admission(value):
+
+            if pd.isna(value):
+                return ""
+
+            value = str(value).strip()
+
+            if re.fullmatch(r"\d+\.0", value):
+                value = value[:-2]
+
+            return value
+
+        # ---------------------------------------------
+        # BUILD COMPLETE CLASS ROSTER
+        # ---------------------------------------------
+
+        roster_df = pd.DataFrame(students_in_class).copy()
+
+        roster_df["admission_number"] = (
+            roster_df["username"].apply(normalise_admission)
+        )
+
+        roster_df["student_name"] = (
+            roster_df["student_full_name"]
+            .fillna("Unknown Student")
+            .astype(str)
+        )
+
+        roster_df["_admission_match"] = (
+            roster_df["admission_number"]
+        )
+
+        # ---------------------------------------------
+        # PREPARE EXAMINATION RESULTS
+        # ---------------------------------------------
+
+        if result_columns:
+
+            results_df = df[
+                [admission_col] + result_columns
+            ].copy()
+
+            results_df["_admission_match"] = (
+                results_df[admission_col]
+                .apply(normalise_admission)
+            )
+
+            results_df = results_df[
+                results_df["_admission_match"] != ""
             ]
 
-        elif "stream_col" in data:
+            results_df = results_df.drop(
+                columns=[admission_col]
+            )
 
-            class_df = df[
-                df[data["stream_col"]]
-                .astype(str)
-                .str.strip()
-                .str.lower()
-                == str(assigned_class).strip().lower()
-            ]
+            # Combine duplicate admission rows using
+            # the first available non-empty mark per subject.
+            results_df = (
+                results_df
+                .groupby(
+                    "_admission_match",
+                    as_index=False,
+                    sort=False
+                )[result_columns]
+                .first()
+            )
 
         else:
-            st.error("Cannot identify the student class column.")
-            st.stop()
 
-        if class_df.empty:
-            st.warning(f"No students found in {assigned_class}.")
-            st.stop()
-            st.write("DEBUG — Analysis term:", data.get("analysis_term"))
-
-            st.write(
-                "DEBUG — Result columns:",
-                [
-                    c for c in df.columns
-                    if re.search(r"f[1-3]t[1-3]", str(c).lower())
-                ]
+            results_df = pd.DataFrame(
+                columns=["_admission_match"]
             )
-        st.write("DEBUG — Analysis term:", data.get("analysis_term"))
 
-        st.write(
-            "DEBUG — Result columns:",
-            [
-                c for c in df.columns
-                if re.search(r"f[1-3]t[1-3]", str(c).lower())
-            ]
+        # ---------------------------------------------
+        # MATCH RESULTS TO THE COMPLETE CLASS ROSTER
+        # ---------------------------------------------
+
+        class_df = roster_df.merge(
+            results_df,
+            on="_admission_match",
+            how="left"
+        )
+
+        class_df = class_df.sort_values(
+            by="student_name"
+        ).reset_index(drop=True)
+
+        # ---------------------------------------------
+        # DISPLAY CLASS RESULTS
+        # ---------------------------------------------
+
+        display_cols = (
+            ["admission_number", "student_name"]
+            + result_columns
+        )
+
+        class_df = class_df.rename(
+            columns={
+                "admission_number": "Admission No.",
+                "student_name": "Student Name"
+            }
         )
 
         display_cols = (
-            [data["name_col"]] + data["subject_cols"]
+            ["Admission No.", "Student Name"]
+            + result_columns
         )
 
-        display_cols = (
-            [data["name_col"]] + data["subject_cols"]
+        st.caption(
+            f"{len(class_df)} registered students | "
+            f"Form {form_number} | Term {term_number}"
         )
 
-        display_cols = [
-            c for c in display_cols
-            if c in class_df.columns
-        ]
+        if result_columns:
+
+            students_with_marks = (
+                class_df[result_columns]
+                .notna()
+                .any(axis=1)
+                .sum()
+            )
+
+            st.caption(
+                f"{students_with_marks} students have marks "
+                f"recorded for this form and term."
+            )
+
+        else:
+
+            st.info(
+                "No examination columns were found for this form "
+                "and term. The registered student list is still displayed."
+            )
 
         st.dataframe(
             class_df[display_cols],
