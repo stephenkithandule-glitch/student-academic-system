@@ -6451,6 +6451,71 @@ else:
 if uploaded:
     try:
         raw = pd.read_excel(uploaded)
+                # --------------------------------------------
+        # RESULTS DATA QUALITY VALIDATION
+        # --------------------------------------------
+
+        quality_report = validate_results_workbook(raw)
+
+        summary = quality_report["summary"]
+
+        st.subheader("📋 Results Data Quality Report")
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        col1.metric(
+            "Students checked",
+            summary["rows_checked"]
+        )
+
+        col2.metric(
+            "Subject columns",
+            summary["subject_columns"]
+        )
+
+        col3.metric(
+            "Invalid marks",
+            summary["invalid_marks"]
+        )
+
+        col4.metric(
+            "Issues detected",
+            summary["issues_found"]
+        )
+
+        st.write(
+            "Duplicate subject conflicts:",
+            summary["duplicate_subject_conflicts"]
+        )
+
+        st.write(
+            "Missing admission numbers:",
+            summary["duplicate_admission_numbers"]
+        )
+
+        if quality_report["issues"]:
+
+            issue_df = pd.DataFrame(
+                quality_report["issues"]
+            )
+
+            st.dataframe(
+                issue_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            if not quality_report["valid"]:
+                st.warning(
+                    "The workbook contains issues requiring review. "
+                    "No automatic corrections have been made."
+                )
+
+        else:
+
+            st.success(
+                "No data-quality issues were detected."
+            )
         _, _, _, detected_terms, _ = detect_columns(raw)
         if detected_terms:
             selected_term = st.sidebar.selectbox(
