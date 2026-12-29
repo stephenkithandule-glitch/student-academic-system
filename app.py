@@ -11127,7 +11127,7 @@ elif page == "Academic Results":
         else:
             st.error("No marks were saved. Check the errors above.")
 
-        if submit_marks:
+    if submit_marks:
         saved = save_marks("submitted")
 
         if saved > 0:
