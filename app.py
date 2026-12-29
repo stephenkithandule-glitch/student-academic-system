@@ -8413,7 +8413,7 @@ elif page == "Academic Results":
             "in your assigned class, but cannot edit marks."
         )
 
-                allowed = []
+        allowed = []
 
         try:
             registry_client = get_school_privileged_client()
