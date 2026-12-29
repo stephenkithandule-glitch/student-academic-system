@@ -4159,6 +4159,8 @@ def validate_results_workbook(raw_df):
     # ------------------------------------------------
 
     subject_aliases = {
+        "chemistr": "chemistry",
+        "geograpl": "geography",
         "bus": "business",
         "busines": "business",
         "business": "business",
@@ -4595,6 +4597,7 @@ def validate_results_workbook(raw_df):
                     "form": group_key[0],
                     "term": group_key[1],
                     "subject": group_key[2],
+                    "columns": columns,
                     "values": conflicting_values,
                     "message": (
                         f"Conflicting duplicate marks for "
@@ -6490,6 +6493,13 @@ if uploaded:
 
         st.write(
             "Missing admission numbers:",
+            quality_report["issue_counts"].get(
+                "missing_admission_number", 0
+            )
+        )
+        
+        st.write(
+            "Duplicate admission numbers:",
             summary["duplicate_admission_numbers"]
         )
 
