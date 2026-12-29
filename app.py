@@ -4067,6 +4067,165 @@ def detect_columns(raw_df):
         terms,
         avg_cols
     )
+    def write_audit_log(
+    module,
+    action,
+    description,
+    record_type=None,
+    record_id=None,
+    old_values=None,
+    new_values=None,
+    reason=None,
+    status="success",
+    performed_by=None,
+    performed_by_role=None,
+    school_id=None,
+    client=None
+):
+    """
+    Central audit writer for all SAM departments.
+
+    Writes permanent audit events to system_audit_log.
+    """
+
+    import math
+    import json
+
+    # ---------------------------------------------
+    # IDENTIFY THE CURRENT USER
+    # ---------------------------------------------
+
+    username = (
+        performed_by
+        or st.session_state.get("username")
+    )
+
+    if not username:
+        raise ValueError(
+            "Cannot record audit event: user identity is missing."
+        )
+
+    user_role = (
+        performed_by_role
+        or st.session_state.get("user_role")
+    )
+
+    # ---------------------------------------------
+    # IDENTIFY THE CURRENT SCHOOL
+    # ---------------------------------------------
+
+    school_context = st.session_state.get("school") or {}
+
+    if not school_id and isinstance(school_context, dict):
+
+        school_id = (
+            school_context.get("id")
+            or school_context.get("school_id")
+        )
+
+    if school_id is None:
+        school_id = st.session_state.get("school_id")
+
+    # ---------------------------------------------
+    # CONVERT VALUES INTO JSON-SAFE DATA
+    # ---------------------------------------------
+
+    def make_json_safe(value):
+
+        if value is None:
+            return None
+
+        if isinstance(value, dict):
+
+            return {
+                str(k): make_json_safe(v)
+                for k, v in value.items()
+            }
+
+        if isinstance(value, (list, tuple, set)):
+
+            return [
+                make_json_safe(v)
+                for v in value
+            ]
+
+        if hasattr(value, "item"):
+
+            try:
+                value = value.item()
+            except Exception:
+                pass
+
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+
+        if isinstance(value, (str, int, float, bool)):
+            return value
+
+        if hasattr(value, "isoformat"):
+
+            try:
+                return value.isoformat()
+            except Exception:
+                pass
+
+        return str(value)
+
+    # ---------------------------------------------
+    # BUILD AUDIT RECORD
+    # ---------------------------------------------
+
+    audit_record = {
+        "school_id": (
+            str(school_id) if school_id is not None else None
+        ),
+
+        "performed_by": str(username),
+
+        "performed_by_role": (
+            str(user_role) if user_role else None
+        ),
+
+        "module": str(module),
+
+        "action": str(action),
+
+        "record_type": (
+            str(record_type) if record_type else None
+        ),
+
+        "record_id": (
+            str(record_id) if record_id is not None else None
+        ),
+
+        "description": str(description),
+
+        "old_values": make_json_safe(old_values),
+
+        "new_values": make_json_safe(new_values),
+
+        "reason": str(reason) if reason else None,
+
+        "status": str(status)
+    }
+
+    # ---------------------------------------------
+    # WRITE PERMANENTLY TO SUPABASE
+    # ---------------------------------------------
+
+    audit_client = (
+        client
+        if client is not None
+        else get_school_privileged_client()
+    )
+
+    result = (
+        audit_client.table("system_audit_log")
+        .insert(audit_record)
+        .execute()
+    )
+
+    return result.data
 def validate_results_workbook(raw_df):
 
     """
