@@ -8413,44 +8413,80 @@ elif page == "Academic Results":
             "in your assigned class, but cannot edit marks."
         )
 
-        allowed = []
+                allowed = []
 
         try:
             registry_client = get_school_privileged_client()
 
-            class_pattern = f"%{assigned_class.strip()}%"
+            # ---------------------------------------------
+            # FETCH THE MASTER STUDENT REGISTRY IN BATCHES
+            # ---------------------------------------------
+            registry_rows = []
+            page_size = 500
+            start = 0
 
-            students_in_class = (
-                registry_client.table("students")
-                .select("username, student_full_name, class_name")
-                .ilike("class_name", class_pattern)
-                .execute()
-                .data or []
-            )
-            west_test = (
-                registry_client.table("students")
-                .select("username, student_full_name, class_name")
-                .ilike("class_name", "%Form 2 West%")
-                .execute()
-                .data or []
+            while True:
+
+                registry_result = (
+                    registry_client.table("students")
+                    .select(
+                        "username, student_full_name, class_name"
+                    )
+                    .range(start, start + page_size - 1)
+                    .execute()
+                )
+
+                batch = registry_result.data or []
+
+                registry_rows.extend(batch)
+
+                if len(batch) < page_size:
+                    break
+
+                start += page_size
+
+            # ---------------------------------------------
+            # NORMALISE CLASS NAMES BEFORE MATCHING
+            # ---------------------------------------------
+            target_class = " ".join(
+                str(assigned_class).split()
+            ).casefold()
+
+            students_in_class = [
+                student
+                for student in registry_rows
+                if " ".join(
+                    str(student.get("class_name") or "").split()
+                ).casefold() == target_class
+            ]
+
+            # ---------------------------------------------
+            # BUILD ADMISSION NUMBER LIST
+            # ---------------------------------------------
+            allowed = [
+                str(student["username"]).strip()
+                for student in students_in_class
+                if student.get("username") is not None
+            ]
+
+            st.write(
+                "DEBUG — Assigned class:",
+                repr(assigned_class)
             )
 
             st.write(
-                "DEBUG — Direct Form 2 West test:",
-                len(west_test)
+                "DEBUG — Total registry records:",
+                len(registry_rows)
             )
-            st.write("DEBUG — Assigned class:", repr(assigned_class))
-            st.write("DEBUG — Registry student count:", len(students_in_class))
-            st.write("DEBUG — Registry records:", students_in_class)
 
-            allowed = [
-                str(s["username"]).strip()
-                for s in students_in_class
-                if s.get("username")
-            ]
+            st.write(
+                "DEBUG — Students in assigned class:",
+                len(students_in_class)
+            )
 
         except Exception as e:
-            st.warning(f"Could not retrieve student registry: {e}")
+            st.error(f"Could not retrieve student registry: {e}")
+            st.stop()
 
         if "admission_col" in data and allowed:
 
