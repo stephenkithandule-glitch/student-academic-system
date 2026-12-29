@@ -8687,7 +8687,7 @@ if page == "Dashboard":
                         try:
                             marks_client = get_school_privileged_client()
 
-                            before_return = (
+                                                        before_return = (
                                 marks_client.table("marks")
                                 .select(
                                     "id, student_username, student_name, mark, status"
@@ -8698,11 +8698,6 @@ if page == "Dashboard":
                                 .eq("submitted_by", selected_group[3])
                                 .eq("status", "submitted")
                                 .execute()
-                            )
-
-                            st.write("MARKS BEFORE REJECTION")
-                            st.dataframe(
-                                pd.DataFrame(before_return.data)
                             )
 
                             result = (
@@ -8719,46 +8714,105 @@ if page == "Dashboard":
                                 .select("id")
                                 .execute()
                             )
-                            
-                            returned_ids = [
-                                row["id"]
-                                for row in (before_return.data or [])
-                            ]
 
-                            if returned_ids:
-                                returned_ids = [
-                                row["id"]
-                                for row in (before_return.data or [])
-                            ]
-                            
-                            if returned_ids:
-                                after_return = (
-                                    marks_client.table("marks")
-                                    .select(
-                                        "id, student_username, student_name, mark, status"
-                                    )
-                                    .in_("id", returned_ids)
-                                    .execute()
-                                )
-                            
-                                st.write("BEFORE REJECTION")
-                                st.dataframe(pd.DataFrame(before_return.data))
-                            
-                                st.write("AFTER REJECTION - SAME RECORD IDS")
-                                st.dataframe(pd.DataFrame(after_return.data))
+                            # ---------------------------------
+                            # RECORD CENTRAL AUDIT EVENT
+                            # ---------------------------------
 
                             if result.data:
+
+                                returned_id_set = {
+                                    str(row["id"])
+                                    for row in result.data
+                                }
+
+                                returned_rows = [
+                                    row
+                                    for row in (before_return.data or [])
+                                    if str(row["id"]) in returned_id_set
+                                ]
+
+                                try:
+
+                                    write_audit_log(
+                                        module="Examinations",
+                                        action="marks_rejected",
+
+                                        description=(
+                                            f"Exams Officer returned "
+                                            f"{len(returned_id_set)} marks "
+                                            f"for correction: "
+                                            f"{selected_group[0]}, "
+                                            f"{selected_group[1]}, "
+                                            f"{selected_group[2]}."
+                                        ),
+
+                                        record_type="marks_submission",
+
+                                        record_id=(
+                                            f"{selected_group[0]}|"
+                                            f"{selected_group[1]}|"
+                                            f"{selected_group[2]}|"
+                                            f"{selected_group[3]}"
+                                        ),
+
+                                        old_values={
+                                            "status": "submitted",
+                                            "marks": [
+                                                {
+                                                    "mark_id": row.get("id"),
+                                                    "student_username": row.get(
+                                                        "student_username"
+                                                    ),
+                                                    "student_name": row.get(
+                                                        "student_name"
+                                                    ),
+                                                    "mark": row.get("mark")
+                                                }
+                                                for row in returned_rows
+                                            ]
+                                        },
+
+                                        new_values={
+                                            "status": "rejected",
+                                            "submitted_by": selected_group[3],
+                                            "class": selected_group[0],
+                                            "subject": selected_group[1],
+                                            "term": selected_group[2],
+                                            "marks_count": len(returned_id_set),
+                                            "mark_ids": sorted(returned_id_set),
+                                            "rejection_reason": (
+                                                rejection_reason.strip()
+                                            )
+                                        },
+
+                                        reason=rejection_reason.strip(),
+                                        status="success"
+                                    )
+
+                                    st.success(
+                                        "Rejection activity recorded "
+                                        "in the central Audit Trail."
+                                    )
+
+                                except Exception as audit_error:
+
+                                    st.warning(
+                                        "Marks were returned successfully, "
+                                        "but central audit logging failed: "
+                                        f"{audit_error}"
+                                    )
+
                                 st.success(
-                                    f"Returned {len(result.data)} marks for correction."
+                                    f"Returned {len(returned_id_set)} "
+                                    "marks for correction."
                                 )
-                                # Temporarily omit st.rerun() for inspection
+
                             else:
+
                                 st.warning(
                                     "No pending submitted marks were updated."
                                 )
-
-                        except Exception as e:
-                            st.error(f"Returning submission failed: {e}")
 
 
             st.info(
