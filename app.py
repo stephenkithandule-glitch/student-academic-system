@@ -8418,10 +8418,12 @@ elif page == "Academic Results":
         try:
             registry_client = get_school_privileged_client()
 
+            class_pattern = f"%{assigned_class.strip()}%"
+
             students_in_class = (
                 registry_client.table("students")
                 .select("username, student_full_name, class_name")
-                .ilike("class_name", assigned_class.strip())
+                .ilike("class_name", class_pattern)
                 .execute()
                 .data or []
             )
