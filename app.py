@@ -8813,7 +8813,7 @@ if page == "Dashboard":
                                 st.warning(
                                     "No pending submitted marks were updated."
                                 )
-                                                        except Exception as e:
+                        except Exception as e:
                             st.error(
                                 f"Returning submission failed: {e}"
                             )
