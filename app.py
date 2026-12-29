@@ -4067,7 +4067,7 @@ def detect_columns(raw_df):
         terms,
         avg_cols
     )
-    def write_audit_log(
+def write_audit_log(
     module,
     action,
     description,
