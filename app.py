@@ -6949,6 +6949,49 @@ st.session_state.school_name = st.sidebar.text_input(
     "School name", value=st.session_state.school_name
 )
 st.sidebar.caption("School branding can be completed in Settings.")
+# TEMPORARY CENTRAL AUDIT TEST
+
+if str(
+    st.session_state.get("user_role", "")
+).lower() in ["admin", "principal"]:
+
+    if st.sidebar.button(
+        "Test Central Audit Log",
+        key="temporary_audit_test"
+    ):
+
+        try:
+
+            audit_result = write_audit_log(
+                module="System",
+                action="audit_test",
+                description=(
+                    "Initial test of SAM central audit logging."
+                ),
+                record_type="system_test",
+                record_id="AUDIT-TEST-001",
+                new_values={
+                    "test": True,
+                    "source": "Streamlit"
+                },
+                reason="Initial audit system verification",
+                status="success"
+            )
+
+            if audit_result:
+                st.sidebar.success(
+                    "Audit event successfully recorded."
+                )
+            else:
+                st.sidebar.warning(
+                    "No audit record was returned."
+                )
+
+        except Exception as exc:
+
+            st.sidebar.error(
+                f"Audit test failed: {exc}"
+            )
 
 if st.session_state.user_role in ["admin", "exams"]:
     uploaded = st.sidebar.file_uploader(
