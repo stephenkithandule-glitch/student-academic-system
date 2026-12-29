@@ -4067,6 +4067,675 @@ def detect_columns(raw_df):
         terms,
         avg_cols
     )
+    def validate_results_workbook(raw_df):
+
+    """
+    Inspect an uploaded examination workbook without modifying it.
+
+    Detects:
+    - Duplicate subject columns
+    - Conflicting marks in duplicate columns
+    - Subject heading variations
+    - Invalid and non-numeric marks
+    - Missing and duplicate admission numbers
+    - Invalid and duplicate averages
+    """
+
+    issues = []
+
+    if raw_df is None or raw_df.empty:
+
+        return {
+            "valid": False,
+            "summary": {
+                "rows_checked": 0,
+                "subject_columns": 0,
+                "issues_found": 1
+            },
+            "issues": [
+                {
+                    "type": "empty_workbook",
+                    "severity": "error",
+                    "message": "The uploaded workbook contains no data."
+                }
+            ]
+        }
+
+    df = raw_df.copy()
+
+    # ------------------------------------------------
+    # IDENTIFY STUDENT IDENTITY COLUMNS
+    # ------------------------------------------------
+
+    name_col = next(
+        (
+            c for c in df.columns
+            if "name" in str(c).strip().lower()
+        ),
+        None
+    )
+
+    header_lookup = {
+        c: str(c).strip().lower()
+        for c in df.columns
+    }
+
+    admission_candidates = [
+        c for c, header in header_lookup.items()
+        if any(
+            key in header
+            for key in [
+                "admission",
+                "adm_no",
+                "admno",
+                "student_id",
+                "student id",
+                "registration",
+                "reg_no",
+                "reg no"
+            ]
+        )
+    ]
+
+    admission_col = (
+        admission_candidates[0]
+        if admission_candidates
+        else None
+    )
+
+    if admission_col is None:
+
+        issues.append({
+            "type": "missing_admission_column",
+            "severity": "error",
+            "message": (
+                "No admission number column was identified "
+                "in the uploaded workbook."
+            )
+        })
+
+    # ------------------------------------------------
+    # SUBJECT NAME ALIASES
+    # ------------------------------------------------
+
+    subject_aliases = {
+        "bus": "business",
+        "busines": "business",
+        "business": "business",
+
+        "kiswa": "kiswahili",
+        "kiswahilli": "kiswahili",
+        "kiswahili": "kiswahili",
+
+        "geo": "geography",
+        "geography": "geography",
+
+        "eng": "english",
+        "english": "english",
+
+        "mths": "mathematics",
+        "maths": "mathematics",
+        "math": "mathematics",
+        "mathematics": "mathematics",
+
+        "chem": "chemistry",
+        "chen": "chemistry",
+        "chemistry": "chemistry",
+
+        "bio": "biology",
+        "biology": "biology",
+
+        "history": "history",
+        "cre": "cre",
+    }
+
+    # ------------------------------------------------
+    # IDENTIFY SUBJECT AND SUMMARY COLUMNS
+    # ------------------------------------------------
+
+    subject_groups = {}
+    summary_groups = {}
+
+    subject_columns = []
+    average_columns = []
+
+    alias_columns = []
+
+    term_column_pattern = re.compile(
+        r"([fy])([1-4])t([1-3])_?([a-z][a-z0-9_]*)$",
+        re.IGNORECASE
+    )
+
+    for column in df.columns:
+
+        header = header_lookup[column]
+
+        # Pandas adds .1, .2, etc. to duplicate headers.
+        base_header = re.sub(
+            r"\.\d+$",
+            "",
+            header
+        )
+
+        match = term_column_pattern.fullmatch(
+            base_header
+        )
+
+        if not match:
+            continue
+
+        form_number = match.group(2)
+        term_number = match.group(3)
+        subject_token = match.group(4).lower()
+
+        term_key = (
+            form_number,
+            term_number
+        )
+
+        # --------------------------------------------
+        # SUMMARY COLUMNS: TOTALS AND AVERAGES
+        # --------------------------------------------
+
+        if any(
+            word in subject_token
+            for word in [
+                "total",
+                "avg",
+                "average",
+                "mean",
+                "annual",
+                "overall"
+            ]
+        ):
+
+            if any(
+                word in subject_token
+                for word in ["avg", "average", "mean"]
+            ):
+                summary_type = "average"
+
+                average_columns.append(column)
+
+            else:
+                summary_type = "total"
+
+            summary_key = term_key + (summary_type,)
+
+            summary_groups.setdefault(
+                summary_key,
+                []
+            ).append(column)
+
+            continue
+
+        # --------------------------------------------
+        # STANDARDISE SUBJECT NAMES FOR DETECTION
+        # --------------------------------------------
+
+        canonical_subject = subject_aliases.get(
+            subject_token,
+            subject_token
+        )
+
+        if canonical_subject != subject_token:
+
+            alias_columns.append({
+                "original_heading": header,
+                "suggested_subject": canonical_subject
+            })
+
+        group_key = term_key + (
+            canonical_subject,
+        )
+
+        subject_groups.setdefault(
+            group_key,
+            []
+        ).append(column)
+
+        subject_columns.append(column)
+
+    # ------------------------------------------------
+    # CHECK FOR DUPLICATE SUBJECT COLUMNS
+    # ------------------------------------------------
+
+    duplicate_subject_groups = []
+
+    for group_key, columns in subject_groups.items():
+
+        if len(columns) > 1:
+
+            duplicate_subject_groups.append({
+                "form": group_key[0],
+                "term": group_key[1],
+                "subject": group_key[2],
+                "columns": columns
+            })
+
+            issues.append({
+                "type": "duplicate_subject_columns",
+                "severity": "warning",
+                "form": group_key[0],
+                "term": group_key[1],
+                "subject": group_key[2],
+                "columns": columns,
+                "message": (
+                    f"Multiple columns represent "
+                    f"{group_key[2]}: {', '.join(columns)}"
+                )
+            })
+
+    # ------------------------------------------------
+    # CHECK FOR DUPLICATE TOTAL AND AVERAGE COLUMNS
+    # ------------------------------------------------
+
+    for group_key, columns in summary_groups.items():
+
+        if len(columns) > 1:
+
+            issues.append({
+                "type": "duplicate_summary_columns",
+                "severity": "warning",
+                "form": group_key[0],
+                "term": group_key[1],
+                "summary_type": group_key[2],
+                "columns": columns,
+                "message": (
+                    f"Duplicate {group_key[2]} columns detected: "
+                    f"{', '.join(columns)}"
+                )
+            })
+
+    # ------------------------------------------------
+    # IDENTIFY SUBJECT HEADING VARIATIONS
+    # ------------------------------------------------
+
+    reported_aliases = set()
+
+    for alias in alias_columns:
+
+        key = (
+            alias["original_heading"],
+            alias["suggested_subject"]
+        )
+
+        if key in reported_aliases:
+            continue
+
+        reported_aliases.add(key)
+
+        issues.append({
+            "type": "subject_heading_variation",
+            "severity": "info",
+            "original_heading": alias["original_heading"],
+            "suggested_subject": alias["suggested_subject"],
+            "message": (
+                f"{alias['original_heading']} can be recognised "
+                f"as {alias['suggested_subject']}."
+            )
+        })
+
+    # ------------------------------------------------
+    # HELPER FUNCTIONS
+    # ------------------------------------------------
+
+    def is_blank(value):
+
+        if pd.isna(value):
+            return True
+
+        return str(value).strip() == ""
+
+    def to_number(value):
+
+        if is_blank(value):
+            return None
+
+        converted = pd.to_numeric(
+            value,
+            errors="coerce"
+        )
+
+        if pd.isna(converted):
+            return None
+
+        return float(converted)
+
+    def clean_admission(value):
+
+        if is_blank(value):
+            return ""
+
+        value = str(value).strip()
+
+        if re.fullmatch(r"\d+\.0", value):
+            value = value[:-2]
+
+        return value
+
+    # ------------------------------------------------
+    # VALIDATE STUDENT RECORDS AND SUBJECT MARKS
+    # ------------------------------------------------
+
+    admission_rows = {}
+
+    blank_subject_cells = 0
+    invalid_mark_count = 0
+    non_numeric_mark_count = 0
+    duplicate_admission_count = 0
+
+    for row_position, (_, row) in enumerate(
+        df.iterrows()
+    ):
+
+        excel_row = row_position + 2
+
+        student_name = (
+            str(row.get(name_col, "Unknown Student"))
+            if name_col else "Unknown Student"
+        )
+
+        admission = (
+            clean_admission(row.get(admission_col))
+            if admission_col else ""
+        )
+
+        # --------------------------------------------
+        # ADMISSION NUMBER CHECK
+        # --------------------------------------------
+
+        if not admission:
+
+            issues.append({
+                "type": "missing_admission_number",
+                "severity": "error",
+                "excel_row": excel_row,
+                "student_name": student_name,
+                "message": (
+                    f"Missing admission number for {student_name}."
+                )
+            })
+
+        else:
+
+            admission_rows.setdefault(
+                admission,
+                []
+            ).append({
+                "excel_row": excel_row,
+                "student_name": student_name
+            })
+
+        # --------------------------------------------
+        # SUBJECT MARK VALIDATION
+        # --------------------------------------------
+
+        for column in subject_columns:
+
+            value = row[column]
+
+            if is_blank(value):
+
+                blank_subject_cells += 1
+                continue
+
+            mark = to_number(value)
+
+            if mark is None:
+
+                non_numeric_mark_count += 1
+
+                issues.append({
+                    "type": "non_numeric_mark",
+                    "severity": "error",
+                    "excel_row": excel_row,
+                    "admission_number": admission,
+                    "student_name": student_name,
+                    "column": column,
+                    "value": str(value),
+                    "message": (
+                        f"Non-numeric mark for {student_name} "
+                        f"in {column}: {value}"
+                    )
+                })
+
+                continue
+
+            if mark < 0 or mark > 100:
+
+                invalid_mark_count += 1
+
+                issues.append({
+                    "type": "invalid_mark",
+                    "severity": "error",
+                    "excel_row": excel_row,
+                    "admission_number": admission,
+                    "student_name": student_name,
+                    "column": column,
+                    "value": mark,
+                    "message": (
+                        f"Mark {mark:g} is outside the "
+                        f"permitted 0-100 range for "
+                        f"{student_name} in {column}."
+                    )
+                })
+
+    # ------------------------------------------------
+    # CHECK CONFLICTS BETWEEN DUPLICATE SUBJECTS
+    # ------------------------------------------------
+
+    duplicate_conflict_count = 0
+
+    for group_key, columns in subject_groups.items():
+
+        if len(columns) < 2:
+            continue
+
+        for row_position, (_, row) in enumerate(
+            df.iterrows()
+        ):
+
+            populated_values = []
+
+            for column in columns:
+
+                value = row[column]
+
+                if is_blank(value):
+                    continue
+
+                numeric_value = to_number(value)
+
+                if numeric_value is not None:
+                    populated_values.append(numeric_value)
+                else:
+                    populated_values.append(
+                        str(value).strip()
+                    )
+
+            # One populated value is not a conflict.
+            if len(populated_values) < 2:
+                continue
+
+            normalised_values = [
+                round(v, 8) if isinstance(v, (int, float))
+                else v
+                for v in populated_values
+            ]
+
+            if len(set(normalised_values)) > 1:
+
+                duplicate_conflict_count += 1
+
+                row = df.iloc[row_position]
+
+                student_name = (
+                    str(row.get(name_col, "Unknown Student"))
+                    if name_col else "Unknown Student"
+                )
+
+                admission = (
+                    clean_admission(row.get(admission_col))
+                    if admission_col else ""
+                )
+
+                conflicting_values = {
+                    column: row[column]
+                    for column in columns
+                    if not is_blank(row[column])
+                }
+
+                issues.append({
+                    "type": "duplicate_subject_conflict",
+                    "severity": "error",
+                    "excel_row": row_position + 2,
+                    "admission_number": admission,
+                    "student_name": student_name,
+                    "form": group_key[0],
+                    "term": group_key[1],
+                    "subject": group_key[2],
+                    "values": conflicting_values,
+                    "message": (
+                        f"Conflicting duplicate marks for "
+                        f"{student_name}, {group_key[2]}."
+                    )
+                })
+
+    # ------------------------------------------------
+    # CHECK DUPLICATE ADMISSION NUMBERS
+    # ------------------------------------------------
+
+    for admission, records in admission_rows.items():
+
+        if len(records) > 1:
+
+            duplicate_admission_count += 1
+
+            issues.append({
+                "type": "duplicate_admission_number",
+                "severity": "error",
+                "admission_number": admission,
+                "records": records,
+                "message": (
+                    f"Admission number {admission} appears "
+                    f"more than once in the workbook."
+                )
+            })
+
+    # ------------------------------------------------
+    # VALIDATE IMPORTED AVERAGES
+    # ------------------------------------------------
+
+    invalid_average_count = 0
+
+    for column in average_columns:
+
+        for row_position, (_, row) in enumerate(
+            df.iterrows()
+        ):
+
+            value = row[column]
+
+            if is_blank(value):
+                continue
+
+            average = to_number(value)
+
+            student_name = (
+                str(row.get(name_col, "Unknown Student"))
+                if name_col else "Unknown Student"
+            )
+
+            if average is None:
+
+                issues.append({
+                    "type": "non_numeric_average",
+                    "severity": "error",
+                    "excel_row": row_position + 2,
+                    "student_name": student_name,
+                    "column": column,
+                    "value": str(value),
+                    "message": (
+                        f"Non-numeric average for {student_name} "
+                        f"in {column}."
+                    )
+                })
+
+                continue
+
+            if average < 0 or average > 100:
+
+                invalid_average_count += 1
+
+                issues.append({
+                    "type": "invalid_average",
+                    "severity": "error",
+                    "excel_row": row_position + 2,
+                    "student_name": student_name,
+                    "column": column,
+                    "value": average,
+                    "message": (
+                        f"Average {average:g} is outside "
+                        f"the permitted 0-100 range "
+                        f"for {student_name}."
+                    )
+                })
+
+    # ------------------------------------------------
+    # BUILD VALIDATION SUMMARY
+    # ------------------------------------------------
+
+    issue_counts = {}
+
+    for issue in issues:
+
+        issue_type = issue["type"]
+
+        issue_counts[issue_type] = (
+            issue_counts.get(issue_type, 0) + 1
+        )
+
+    blocking_types = {
+        "missing_admission_column",
+        "missing_admission_number",
+        "duplicate_admission_number",
+        "invalid_mark",
+        "non_numeric_mark",
+        "duplicate_subject_conflict",
+        "invalid_average",
+        "non_numeric_average"
+    }
+
+    blocking_count = sum(
+        count
+        for issue_type, count in issue_counts.items()
+        if issue_type in blocking_types
+    )
+
+    return {
+        "valid": blocking_count == 0,
+
+        "summary": {
+            "rows_checked": len(df),
+            "subject_columns": len(subject_columns),
+            "average_columns": len(average_columns),
+            "duplicate_subject_groups": len(
+                duplicate_subject_groups
+            ),
+            "duplicate_subject_conflicts": duplicate_conflict_count,
+            "invalid_marks": invalid_mark_count,
+            "non_numeric_marks": non_numeric_mark_count,
+            "invalid_averages": invalid_average_count,
+            "blank_subject_cells": blank_subject_cells,
+            "duplicate_admission_numbers": duplicate_admission_count,
+            "blocking_issues": blocking_count,
+            "issues_found": len(issues)
+        },
+
+        "issue_counts": issue_counts,
+        "issues": issues
+    }
 
 
 def prepare_data(raw_df, selected_term):
