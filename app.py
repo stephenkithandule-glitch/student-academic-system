@@ -4739,7 +4739,7 @@ def validate_results_workbook(raw_df):
         "issue_counts": issue_counts,
         "issues": issues
     }
-    def duplicate_conflict_key(issue):
+def duplicate_conflict_key(issue):
 
     return (
         f"{issue.get('excel_row')}|"
