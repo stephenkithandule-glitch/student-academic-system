@@ -11941,7 +11941,31 @@ elif page == "Examination Management":
             "will automatically be included."
         )
 
-    else:
+        else:
+
+        col_select, col_clear = st.columns(2)
+
+        with col_select:
+
+            if st.button(
+                "☑️ Select All Classes",
+                key="exam_select_all_classes",
+                use_container_width=True
+            ):
+
+                st.session_state["exam_selected_classes"] = (
+                    available_class_names
+                )
+
+        with col_clear:
+
+            if st.button(
+                "✖ Clear Selection",
+                key="exam_clear_all_classes",
+                use_container_width=True
+            ):
+
+                st.session_state["exam_selected_classes"] = []
 
         selected_classes_for_exam = st.multiselect(
             "Select participating classes",
@@ -12556,58 +12580,244 @@ elif page == "Examination Management":
                     "have missing or unmatched teacher information."
                 )
 
+                        # ------------------------------------------------
+            # READ SAVED EXAMINATION COVERAGE
+            # ------------------------------------------------
+
+            import re
+
+            # Retrieve registered student classes
+            student_class_result = (
+                assignment_client.table("students")
+                .select("class_name")
+                .execute()
+            )
+
+            student_class_names = {
+                str(row.get("class_name")).strip()
+                for row in (student_class_result.data or [])
+                if row.get("class_name")
+            }
+
+            timetable_class_names = {
+                str(row.get("class_name")).strip()
+                for row in timetable_allocations
+                if row.get("class_name")
+            }
+
+            # Combine registered and timetable classes
+            # while removing case-insensitive duplicates.
+
+            class_name_lookup = {}
+
+            for class_name in (
+                student_class_names | timetable_class_names
+            ):
+
+                class_name_lookup.setdefault(
+                    class_name.casefold(),
+                    class_name
+                )
+
+            all_school_classes = sorted(
+                class_name_lookup.values()
+            )
+
             # -----------------------------------------------
-            # IDENTIFY AVAILABLE CLASSES
+            # READ SAVED COVERAGE SETTINGS
             # -----------------------------------------------
 
-            available_classes = sorted({
-                item["class_name"]
-                for item in candidate_assignments
-            })
+            saved_coverage_scope = (
+                selected_exam.get("coverage_scope")
+                or "selected_classes"
+            )
 
-            if not available_classes:
+            saved_forms = (
+                selected_exam.get("selected_forms") or []
+            )
 
-                st.error(
-                    "No valid class-subject-teacher allocations "
-                    "were found in the timetable."
+            saved_classes = (
+                selected_exam.get("selected_classes") or []
+            )
+
+            # -----------------------------------------------
+            # IDENTIFY FORM FROM CLASS NAME
+            # -----------------------------------------------
+
+            def get_form_from_class(class_name):
+
+                match = re.match(
+                    r"^(Form\s+\d+)\b",
+                    str(class_name).strip(),
+                    flags=re.IGNORECASE
+                )
+
+                if not match:
+                    return None
+
+                return " ".join(
+                    match.group(1).split()
+                ).casefold()
+
+            # -----------------------------------------------
+            # DETERMINE PARTICIPATING CLASSES
+            # -----------------------------------------------
+
+            if saved_coverage_scope == "whole_school":
+
+                selected_classes = all_school_classes
+
+                st.success(
+                    "Whole School examination: "
+                    "all school classes have been selected automatically."
+                )
+
+            elif saved_coverage_scope == "selected_forms":
+
+                selected_form_keys = {
+                    " ".join(str(form).split()).casefold()
+                    for form in saved_forms
+                }
+
+                selected_classes = [
+                    class_name
+                    for class_name in all_school_classes
+                    if get_form_from_class(class_name)
+                    in selected_form_keys
+                ]
+
+                st.success(
+                    "Selected Forms: "
+                    + ", ".join(saved_forms)
+                )
+
+            elif saved_coverage_scope == "selected_classes":
+
+                selected_class_keys = {
+                    str(name).strip().casefold()
+                    for name in saved_classes
+                }
+
+                selected_classes = [
+                    name
+                    for name in all_school_classes
+                    if name.casefold() in selected_class_keys
+                ]
+
+                st.info(
+                    "Selected Classes: "
+                    + ", ".join(selected_classes)
                 )
 
             else:
 
-                selected_classes = st.multiselect(
-                    "Select classes participating in this examination",
-                    options=available_classes,
-                    default=[],
-                    key=f"auto_exam_classes_{selected_exam_id}"
+                raise ValueError(
+                    f"Unsupported examination coverage: "
+                    f"{saved_coverage_scope}"
                 )
 
-                # -------------------------------------------
-                # BUILD AUTOMATIC ASSIGNMENT PREVIEW
-                # -------------------------------------------
+            st.write(
+                f"**Participating classes: "
+                f"{len(selected_classes)}**"
+            )
 
-                selected_candidates = [
-                    item
-                    for item in candidate_assignments
-                    if item["class_name"] in selected_classes
-                ]
+            # -----------------------------------------------
+            # BUILD EXAMINATION TEACHER ASSIGNMENTS
+            # -----------------------------------------------
 
-                selected_ambiguities = [
-                    item
-                    for item in ambiguous_allocations
-                    if item[0] in selected_classes
-                ]
+            selected_class_keys = {
+                name.casefold()
+                for name in selected_classes
+            }
 
-                preview_rows = [
-                    {
-                        "Class": item["class_name"],
-                        "Subject": item["subject_name"],
-                        "Teacher": item["teacher_name"],
-                        "Teacher Code": item["teacher_code"],
-                        "Teacher ID": item["teacher_id"],
-                        "Maximum Marks": selected_exam["maximum_marks"]
-                    }
-                    for item in selected_candidates
-                ]
+            selected_candidates = [
+                item
+                for item in candidate_assignments
+                if item["class_name"].casefold()
+                in selected_class_keys
+            ]
+
+            selected_ambiguities = [
+                item
+                for item in ambiguous_allocations
+                if item[0].casefold()
+                in selected_class_keys
+            ]
+
+            # -----------------------------------------------
+            # FIND INVALID TEACHER ALLOCATIONS
+            # -----------------------------------------------
+
+            selected_unmapped = [
+
+                row
+                for row in timetable_allocations
+
+                if (
+                    str(row.get("class_name") or "")
+                    .strip().casefold()
+                    in selected_class_keys
+
+                    and (
+                        not str(
+                            row.get("subject_name") or ""
+                        ).strip()
+
+                        or row.get("teacher_id") is None
+
+                        or str(row.get("teacher_id"))
+                        not in teacher_lookup
+                    )
+                )
+            ]
+
+            # -----------------------------------------------
+            # FIND CLASSES WITHOUT TIMETABLE ALLOCATIONS
+            # -----------------------------------------------
+
+            classes_with_allocations = {
+                str(row.get("class_name")).strip().casefold()
+                for row in timetable_allocations
+                if row.get("class_name")
+            }
+
+            classes_without_allocations = [
+
+                name
+                for name in selected_classes
+
+                if name.casefold()
+                not in classes_with_allocations
+            ]
+                        # -----------------------------------------------
+            # WARN ABOUT CLASSES WITHOUT SUBJECT ALLOCATIONS
+            # -----------------------------------------------
+
+            if classes_without_allocations:
+
+                st.error(
+                    "These participating classes have no timetable "
+                    "subject allocations: "
+                    + ", ".join(classes_without_allocations)
+                )
+
+            # -----------------------------------------------
+            # BUILD ASSIGNMENT PREVIEW
+            # -----------------------------------------------
+
+            preview_rows = [
+
+                {
+                    "Class": item["class_name"],
+                    "Subject": item["subject_name"],
+                    "Teacher": item["teacher_name"],
+                    "Teacher Code": item["teacher_code"],
+                    "Teacher ID": item["teacher_id"],
+                    "Maximum Marks": selected_exam["maximum_marks"]
+                }
+
+                for item in selected_candidates
+            ]
 
                 st.markdown("#### Automatic Assignment Preview")
 
@@ -12766,10 +12976,11 @@ elif page == "Examination Management":
                         bool(selected_classes)
                         and bool(selected_candidates)
                         and not selected_ambiguities
-                        and unmapped_allocations == 0
+                        and not selected_unmapped
+                        and not classes_without_allocations
                     )
 
-                    if unmapped_allocations:
+                    if selected_unmapped:
 
                         st.error(
                             "Some timetable records have missing or "
