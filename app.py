@@ -11795,6 +11795,328 @@ elif page == "Analytics":
     st.subheader("Stream average comparison")
     stream_means = df.groupby(stream_col)[target].mean().sort_values(ascending=False)
     st.bar_chart(stream_means)
+    
+# ============================================================
+# EXAMINATION MANAGEMENT
+# ============================================================
+
+elif page == "Examination Management":
+
+    from datetime import date, timedelta
+
+    # --------------------------------------------------------
+    # ACCESS CONTROL
+    # --------------------------------------------------------
+
+    current_role = str(
+        st.session_state.get("user_role", "")
+    ).strip().lower()
+
+    if current_role not in ["admin", "principal", "exams"]:
+        st.error(
+            "Access denied. Examination Management "
+            "is restricted to authorised officers."
+        )
+        st.stop()
+
+    st.subheader("📝 Examination Management")
+
+    st.write(
+        "Create examinations, configure their academic periods "
+        "and manage examination activities."
+    )
+
+    # --------------------------------------------------------
+    # CREATE EXAMINATION
+    # --------------------------------------------------------
+
+    st.markdown("---")
+    st.markdown("### ➕ Create New Examination")
+
+    school_context = st.session_state.get("school") or {}
+
+    configured_year = (
+        school_context.get("academic_year")
+        if isinstance(school_context, dict)
+        else None
+    )
+
+    if not configured_year:
+        configured_year = st.session_state.get(
+            "academic_year", 2026
+        )
+
+    try:
+        default_year = int(configured_year)
+    except (TypeError, ValueError):
+        default_year = 2026
+
+    with st.form(
+        "create_examination_form",
+        clear_on_submit=True
+    ):
+
+        exam_name = st.text_input(
+            "Examination Name",
+            placeholder="e.g. Form 2 End-Term Examination"
+        )
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+
+            exam_type = st.selectbox(
+                "Examination Type",
+                [
+                    "Opening Exam",
+                    "Mid-Term",
+                    "End-Term",
+                    "Mock",
+                    "CAT",
+                    "Other"
+                ]
+            )
+
+            academic_year = st.number_input(
+                "Academic Year",
+                min_value=2000,
+                max_value=2100,
+                value=default_year,
+                step=1
+            )
+
+            selected_term = st.selectbox(
+                "Academic Term",
+                ["Term 1", "Term 2", "Term 3"]
+            )
+
+        with col2:
+
+            maximum_marks = st.number_input(
+                "Default Maximum Marks",
+                min_value=1.0,
+                max_value=1000.0,
+                value=100.0,
+                step=1.0
+            )
+
+            opening_date = st.date_input(
+                "Examination Opening Date",
+                value=date.today()
+            )
+
+            closing_date = st.date_input(
+                "Examination Closing Date",
+                value=date.today() + timedelta(days=14)
+            )
+
+        st.info(
+            "New examinations are initially saved as Draft. "
+            "They will not appear in teachers' active examination "
+            "registers until the Exams Officer activates them."
+        )
+
+        create_exam = st.form_submit_button(
+            "💾 Save Examination as Draft",
+            type="primary",
+            use_container_width=True
+        )
+
+    # --------------------------------------------------------
+    # SAVE EXAMINATION
+    # --------------------------------------------------------
+
+    if create_exam:
+
+        if not exam_name.strip():
+
+            st.error("Please enter an examination name.")
+
+        elif closing_date < opening_date:
+
+            st.error(
+                "The closing date cannot be earlier than "
+                "the opening date."
+            )
+
+        else:
+
+            try:
+
+                examination_client = (
+                    get_school_privileged_client()
+                )
+
+                examination_payload = {
+
+                    "exam_name": exam_name.strip(),
+
+                    "exam_type": exam_type,
+
+                    "academic_year": int(academic_year),
+
+                    "term_number": int(
+                        selected_term.split()[-1]
+                    ),
+
+                    "maximum_marks": float(maximum_marks),
+
+                    "opens_at": (
+                        f"{opening_date.isoformat()}T00:00:00+03:00"
+                    ),
+
+                    "closes_at": (
+                        f"{closing_date.isoformat()}T23:59:59+03:00"
+                    ),
+
+                    "status": "draft",
+
+                    "created_by": str(
+                        st.session_state.username
+                    )
+                }
+
+                created_result = (
+                    examination_client.table("examinations")
+                    .insert(examination_payload)
+                    .select("*")
+                    .execute()
+                )
+
+                created_exam = (
+                    created_result.data[0]
+                    if created_result.data
+                    else None
+                )
+
+                if not created_exam:
+
+                    st.error(
+                        "The examination was not created. "
+                        "Please verify the database response."
+                    )
+
+                else:
+
+                    st.success(
+                        f"Examination '{exam_name}' "
+                        "was successfully created as a draft."
+                    )
+
+                    # ----------------------------------------
+                    # CENTRAL AUDIT: EXAMINATION CREATED
+                    # ----------------------------------------
+
+                    try:
+
+                        write_audit_log(
+                            module="Examinations",
+                            action="examination_created",
+
+                            description=(
+                                f"Created examination: "
+                                f"{exam_name.strip()}."
+                            ),
+
+                            record_type="examination",
+
+                            record_id=created_exam["id"],
+
+                            new_values={
+                                "exam_name": exam_name.strip(),
+                                "exam_type": exam_type,
+                                "academic_year": int(academic_year),
+                                "term_number": int(
+                                    selected_term.split()[-1]
+                                ),
+                                "maximum_marks": float(maximum_marks),
+                                "status": "draft",
+                                "opens_at": examination_payload["opens_at"],
+                                "closes_at": examination_payload["closes_at"]
+                            },
+
+                            status="success"
+                        )
+
+                    except Exception as audit_error:
+
+                        st.warning(
+                            "Examination created successfully, "
+                            "but the audit event could not be recorded: "
+                            f"{audit_error}"
+                        )
+
+            except Exception as e:
+
+                st.error(
+                    f"Could not create examination: {e}"
+                )
+
+    # --------------------------------------------------------
+    # EXISTING EXAMINATIONS
+    # --------------------------------------------------------
+
+    st.markdown("---")
+    st.markdown("### 📚 Examination Register")
+
+    try:
+
+        examination_client = get_school_privileged_client()
+
+        examination_list = (
+            examination_client.table("examinations")
+            .select("*")
+            .order("created_at", desc=True)
+            .limit(200)
+            .execute()
+        )
+
+        examination_rows = examination_list.data or []
+
+        if not examination_rows:
+
+            st.info(
+                "No examinations have been created yet."
+            )
+
+        else:
+
+            examination_df = pd.DataFrame(
+                examination_rows
+            )
+
+            examination_df["term"] = (
+                "Term "
+                + examination_df["term_number"].astype(str)
+            )
+
+            display_columns = [
+                "exam_name",
+                "exam_type",
+                "academic_year",
+                "term",
+                "maximum_marks",
+                "status",
+                "created_by",
+                "created_at"
+            ]
+
+            st.dataframe(
+                examination_df[display_columns],
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.caption(
+                f"{len(examination_rows)} examinations displayed."
+            )
+
+    except Exception as e:
+
+        st.error(
+            f"Could not retrieve examinations: {e}"
+        )
+
     # ============================================================
 # RESULTS ARCHIVE
 # ============================================================
