@@ -12691,12 +12691,18 @@ elif page == "Examination Management":
                                     f"{assignment_error}"
                                 )
 
-                else:
+                                else:
 
                     st.warning(
                         "This examination is not in Draft status. "
                         "Automatic assignment changes are disabled."
                     )
+
+    except Exception as e:
+
+        st.error(
+            f"Could not load examination assignment data: {e}"
+        )
 
 
     # ============================================================
