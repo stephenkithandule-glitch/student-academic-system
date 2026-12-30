@@ -12850,6 +12850,7 @@ elif page == "Examination Management":
                 )
 
                         # -------------------------------------------
+                        # -------------------------------------------
             # AUTOMATIC TIMETABLE RECONCILIATION
             # -------------------------------------------
 
@@ -12857,8 +12858,7 @@ elif page == "Examination Management":
 
                 st.markdown("#### Review Timetable Reconciliation")
 
-                # Existing assignments belonging to
-                # the classes selected for this examination.
+                # Existing assignments for selected classes
 
                 selected_existing = [
                     row
@@ -12882,7 +12882,7 @@ elif page == "Examination Management":
                     for row in selected_existing
                 }
 
-                                    # -------------------------------------------
+                # -------------------------------------------
                 # IDENTIFY ASSIGNMENTS TO ADD OR REFRESH
                 # -------------------------------------------
 
@@ -12917,85 +12917,97 @@ elif page == "Examination Management":
 
                         assignments_to_remove.append(current)
 
-                    # ---------------------------------------
-                    # DISPLAY RECONCILIATION SUMMARY
-                    # ---------------------------------------
+                # -------------------------------------------
+                # DISPLAY RECONCILIATION SUMMARY
+                # -------------------------------------------
 
-                    st.markdown("**Proposed changes**")
+                st.markdown("**Proposed changes**")
 
-                    c1, c2, c3 = st.columns(3)
+                c1, c2, c3 = st.columns(3)
 
-                    c1.metric(
-                        "New assignments",
-                        len(assignments_to_add)
+                c1.metric(
+                    "New assignments",
+                    len(assignments_to_add)
+                )
+
+                c2.metric(
+                    "Teacher corrections",
+                    len(assignments_to_update)
+                )
+
+                c3.metric(
+                    "Incorrect assignments to remove",
+                    len(assignments_to_remove)
+                )
+
+                if assignments_to_update:
+
+                    st.warning("Teacher allocation corrections")
+
+                    st.dataframe(
+                        pd.DataFrame(assignments_to_update),
+                        use_container_width=True,
+                        hide_index=True
                     )
 
-                    c2.metric(
-                        "Teacher corrections",
-                        len(assignments_to_update)
+                if assignments_to_remove:
+
+                    st.warning(
+                        "The following assignments do not exist "
+                        "in the selected classes' timetable."
                     )
 
-                    c3.metric(
-                        "Incorrect assignments to remove",
-                        len(assignments_to_remove)
+                    st.dataframe(
+                        pd.DataFrame([
+                            {
+                                "Class": row["class_name"],
+                                "Subject": row["subject_name"],
+                                "Current Teacher ID": row["teacher_id"]
+                            }
+                            for row in assignments_to_remove
+                        ]),
+                        use_container_width=True,
+                        hide_index=True
                     )
 
-                    if assignments_to_update:
+                # -------------------------------------------
+                # VALIDATE BEFORE RECONCILIATION
+                # -------------------------------------------
 
-                        st.warning("Teacher allocation corrections")
+                allocation_ready = (
+                    bool(selected_classes)
+                    and bool(selected_candidates)
+                    and not selected_ambiguities
+                    and not selected_unmapped
+                    and not classes_without_allocations
+                )
 
-                        st.dataframe(
-                            pd.DataFrame(assignments_to_update),
-                            use_container_width=True,
-                            hide_index=True
-                        )
+                if classes_without_allocations:
 
-                    if assignments_to_remove:
-
-                        st.warning(
-                            "The following assignments do not exist "
-                            "in the selected classes' timetable."
-                        )
-
-                        st.dataframe(
-                            pd.DataFrame([
-                                {
-                                    "Class": row["class_name"],
-                                    "Subject": row["subject_name"],
-                                    "Current Teacher ID": row["teacher_id"]
-                                }
-                                for row in assignments_to_remove
-                            ]),
-                            use_container_width=True,
-                            hide_index=True
-                        )
-
-                    # ---------------------------------------
-                    # VALIDATE BEFORE RECONCILIATION
-                    # ---------------------------------------
-
-                    allocation_ready = (
-                        bool(selected_classes)
-                        and bool(selected_candidates)
-                        and not selected_ambiguities
-                        and not selected_unmapped
-                        and not classes_without_allocations
+                    st.error(
+                        "These participating classes have no timetable "
+                        "subject allocations: "
+                        + ", ".join(classes_without_allocations)
                     )
 
-                    if selected_unmapped:
+                if selected_unmapped:
 
-                        st.error(
-                            "Some timetable records have missing or "
-                            "unmatched teacher information. Resolve "
-                            "these before synchronising assignments."
-                        )
+                    st.error(
+                        "Some timetable records have missing or "
+                        "unmatched teacher information. Resolve "
+                        "these before synchronising assignments."
+                    )
 
-                    if selected_ambiguities:
+                if selected_ambiguities:
 
-                        st.error(
-                            "Resolve multiple-teacher allocations "
-                            "in the timetable first."
-                        )
+                    st.error(
+                        "Resolve multiple-teacher allocations "
+                        "in the timetable first."
+                    )
+
+                # -------------------------------------------
+                # CONFIRM RECONCILIATION
+                # -------------------------------------------
 
                     # ---------------------------------------
                     # CONFIRM RECONCILIATION
