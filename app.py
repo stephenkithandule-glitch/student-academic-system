@@ -2963,6 +2963,75 @@ def tt_generate_timetable(max_seconds=300):
     for key, vars_list in teacher_usage.items():
         if len(vars_list) > 1:
             model.Add(sum(vars_list) <= 1)
+                # =====================================================
+    # CONSTRAINT 3B: MAXIMUM TEACHING PERIODS PER DAY
+    # =====================================================
+
+    teacher_daily_usage = {}
+
+    # Collect every scheduled lesson for each teacher/day.
+
+    for d in demand:
+
+        tid = d["teacher_id"]
+
+        if tid is None:
+            continue
+
+        c = d["class"]
+        s = d["subject"]
+
+        for di in range(len(days)):
+
+            for pi in range(len(period_nos)):
+
+                variable_key = (c, s, di, pi)
+
+                teacher_daily_usage.setdefault(
+                    (tid, di),
+                    {}
+                )[variable_key] = x[variable_key]
+
+    # Enforce the maximum daily workload configured
+    # in the tt_teachers table.
+
+    for (tid, di), variable_map in teacher_daily_usage.items():
+
+        teacher = teacher_by_id.get(tid)
+
+        if not teacher:
+            continue
+
+        try:
+            daily_limit = int(
+                teacher.get("max_periods_per_day") or 6
+            )
+
+        except (TypeError, ValueError):
+
+            return {
+                "success": False,
+                "message": (
+                    f"Invalid maximum daily teaching load "
+                    f"configured for teacher ID {tid}."
+                ),
+                "stats": {}
+            }
+
+        if daily_limit < 1:
+
+            return {
+                "success": False,
+                "message": (
+                    f"Teacher {teacher.get('full_name')} "
+                    "has an invalid daily teaching limit."
+                ),
+                "stats": {}
+            }
+
+        model.Add(
+            sum(variable_map.values()) <= daily_limit
+        )
 
         # Constraint 4: Assembly — Mon P1 AND Fri P1 for all classes
     mon_idx = 0
