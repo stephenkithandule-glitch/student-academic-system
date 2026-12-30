@@ -12849,7 +12849,7 @@ elif page == "Examination Management":
                     "before generating examination assignments."
                 )
 
-            # -------------------------------------------
+                        # -------------------------------------------
             # AUTOMATIC TIMETABLE RECONCILIATION
             # -------------------------------------------
 
@@ -12857,30 +12857,30 @@ elif page == "Examination Management":
 
                 st.markdown("#### Review Timetable Reconciliation")
 
-                    # Existing assignments belonging to
-                    # the classes selected for this examination.
+                # Existing assignments belonging to
+                # the classes selected for this examination.
 
-                    selected_existing = [
-                        row
-                        for row in existing_assignments
-                        if row["class_name"] in selected_classes
-                    ]
+                selected_existing = [
+                    row
+                    for row in existing_assignments
+                    if row["class_name"] in selected_classes
+                ]
 
-                    expected_map = {
-                        (
-                            item["class_name"].strip().casefold(),
-                            item["subject_name"].strip().casefold()
-                        ): item
-                        for item in selected_candidates
-                    }
+                expected_map = {
+                    (
+                        item["class_name"].strip().casefold(),
+                        item["subject_name"].strip().casefold()
+                    ): item
+                    for item in selected_candidates
+                }
 
-                    existing_map = {
-                        (
-                            row["class_name"].strip().casefold(),
-                            row["subject_name"].strip().casefold()
-                        ): row
-                        for row in selected_existing
-                    }
+                existing_map = {
+                    (
+                        row["class_name"].strip().casefold(),
+                        row["subject_name"].strip().casefold()
+                    ): row
+                    for row in selected_existing
+                }
 
                     # Identify assignments to add or refresh.
 
