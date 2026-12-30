@@ -13190,7 +13190,7 @@ elif page == "Examination Management":
                                     "assignments."
                                 )
 
-                                                                st.rerun()
+                                st.rerun()
 
                             except Exception as sync_error:
 
