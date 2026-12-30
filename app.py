@@ -13190,9 +13190,9 @@ elif page == "Examination Management":
                                     "assignments."
                                 )
 
-                                st.rerun()
+                                                                st.rerun()
 
-                                                        except Exception as sync_error:
+                            except Exception as sync_error:
 
                                 st.error(
                                     "Assignment reconciliation failed: "
@@ -13206,7 +13206,6 @@ elif page == "Examination Management":
                     "This examination is not in Draft status. "
                     "Assignment changes are disabled."
                 )
-
 
     # ============================================================
 # RESULTS ARCHIVE
