@@ -11850,6 +11850,104 @@ elif page == "Examination Management":
         default_year = int(configured_year)
     except (TypeError, ValueError):
         default_year = 2026
+            # --------------------------------------------------------
+    # EXAMINATION COVERAGE CONFIGURATION
+    # --------------------------------------------------------
+
+    import re
+
+    try:
+
+        coverage_client = get_school_privileged_client()
+
+        coverage_result = (
+            coverage_client.table("tt_class_teacher")
+            .select("class_name")
+            .execute()
+        )
+
+        available_class_names = sorted({
+            str(row.get("class_name")).strip()
+            for row in (coverage_result.data or [])
+            if row.get("class_name")
+            and str(row.get("class_name")).strip()
+        })
+
+        form_class_map = {}
+
+        for class_name in available_class_names:
+
+            match = re.match(
+                r"^(Form\s+\d+)\b",
+                class_name,
+                flags=re.IGNORECASE
+            )
+
+            if match:
+
+                form_name = " ".join(
+                    match.group(1).split()
+                ).title()
+
+                form_class_map.setdefault(
+                    form_name,
+                    []
+                ).append(class_name)
+
+        available_forms = sorted(form_class_map.keys())
+
+    except Exception as coverage_error:
+
+        st.error(
+            f"Could not load school class configuration: "
+            f"{coverage_error}"
+        )
+
+        st.stop()
+
+    st.markdown("### 🎯 Examination Coverage")
+
+    coverage_scope = st.radio(
+        "Who will participate in this examination?",
+        [
+            "Whole School",
+            "Selected Forms",
+            "Selected Classes"
+        ],
+        horizontal=False,
+        key="exam_coverage_scope"
+    )
+
+    selected_forms_for_exam = []
+    selected_classes_for_exam = []
+
+    if coverage_scope == "Whole School":
+
+        st.info(
+            "All eligible classes in the timetable "
+            "will participate."
+        )
+
+    elif coverage_scope == "Selected Forms":
+
+        selected_forms_for_exam = st.multiselect(
+            "Select participating forms",
+            available_forms,
+            key="exam_selected_forms"
+        )
+
+        st.caption(
+            "All streams belonging to the selected forms "
+            "will automatically be included."
+        )
+
+    else:
+
+        selected_classes_for_exam = st.multiselect(
+            "Select participating classes",
+            available_class_names,
+            key="exam_selected_classes"
+        )
 
     with st.form(
         "create_examination_form",
@@ -11931,6 +12029,23 @@ elif page == "Examination Management":
         if not exam_name.strip():
 
             st.error("Please enter an examination name.")
+                    elif (
+            coverage_scope == "Selected Forms"
+            and not selected_forms_for_exam
+        ):
+
+            st.error(
+                "Please select at least one participating form."
+            )
+
+        elif (
+            coverage_scope == "Selected Classes"
+            and not selected_classes_for_exam
+        ):
+
+            st.error(
+                "Please select at least one participating class."
+            )
 
         elif closing_date < opening_date:
 
@@ -12024,12 +12139,26 @@ elif page == "Examination Management":
 
                             new_values={
                                 "exam_name": exam_name.strip(),
+                                "coverage_scope": examination_payload["coverage_scope"],
+                                
+                                "selected_forms": selected_forms_for_exam,
+                                
+                                "selected_classes": selected_classes_for_exam,
                                 "exam_type": exam_type,
                                 "academic_year": int(academic_year),
                                 "term_number": int(
                                     selected_term.split()[-1]
                                 ),
                                 "maximum_marks": float(maximum_marks),
+                                "coverage_scope": {
+                                    "Whole School": "whole_school",
+                                    "Selected Forms": "selected_forms",
+                                    "Selected Classes": "selected_classes"
+                                }[coverage_scope],
+            
+                                "selected_forms": selected_forms_for_exam,
+            
+                                "selected_classes": selected_classes_for_exam,
                                 "status": "draft",
                                 "opens_at": examination_payload["opens_at"],
                                 "closes_at": examination_payload["closes_at"]
