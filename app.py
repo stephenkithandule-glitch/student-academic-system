@@ -12882,38 +12882,40 @@ elif page == "Examination Management":
                     for row in selected_existing
                 }
 
-                    # Identify assignments to add or refresh.
+                                    # -------------------------------------------
+                # IDENTIFY ASSIGNMENTS TO ADD OR REFRESH
+                # -------------------------------------------
 
-                    assignments_to_add = []
-                    assignments_to_update = []
-                    assignments_to_remove = []
+                assignments_to_add = []
+                assignments_to_update = []
+                assignments_to_remove = []
 
-                    for key, expected in expected_map.items():
+                for key, expected in expected_map.items():
 
-                        current = existing_map.get(key)
+                    current = existing_map.get(key)
 
-                        if current is None:
+                    if current is None:
 
-                            assignments_to_add.append(expected)
+                        assignments_to_add.append(expected)
 
-                        elif (
-                            int(current["teacher_id"])
-                            != int(expected["teacher_id"])
-                        ):
+                    elif (
+                        int(current["teacher_id"])
+                        != int(expected["teacher_id"])
+                    ):
 
-                            assignments_to_update.append({
-                                "class": expected["class_name"],
-                                "subject": expected["subject_name"],
-                                "old_teacher_id": current["teacher_id"],
-                                "new_teacher_id": expected["teacher_id"],
-                                "new_teacher": expected["teacher_name"]
-                            })
+                        assignments_to_update.append({
+                            "class": expected["class_name"],
+                            "subject": expected["subject_name"],
+                            "old_teacher_id": current["teacher_id"],
+                            "new_teacher_id": expected["teacher_id"],
+                            "new_teacher": expected["teacher_name"]
+                        })
 
-                    for key, current in existing_map.items():
+                for key, current in existing_map.items():
 
-                        if key not in expected_map:
+                    if key not in expected_map:
 
-                            assignments_to_remove.append(current)
+                        assignments_to_remove.append(current)
 
                     # ---------------------------------------
                     # DISPLAY RECONCILIATION SUMMARY
