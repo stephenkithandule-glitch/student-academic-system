@@ -12841,10 +12841,6 @@ elif page == "Examination Management":
                     "for the selected examination coverage."
                 )
 
-            # -----------------------------------------------
-            # CHECK TEACHER ALLOCATION CONFLICTS
-            # -----------------------------------------------
-
             if selected_ambiguities:
 
                 st.error(
@@ -12853,13 +12849,13 @@ elif page == "Examination Management":
                     "before generating examination assignments."
                 )
 
-                                # -------------------------------------------
-                # AUTOMATIC TIMETABLE RECONCILIATION
-                # -------------------------------------------
+            # -------------------------------------------
+            # AUTOMATIC TIMETABLE RECONCILIATION
+            # -------------------------------------------
 
-                if exam_is_draft:
+            if exam_is_draft:
 
-                    st.markdown("#### Review Timetable Reconciliation")
+                st.markdown("#### Review Timetable Reconciliation")
 
                     # Existing assignments belonging to
                     # the classes selected for this examination.
