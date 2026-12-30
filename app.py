@@ -11941,7 +11941,7 @@ elif page == "Examination Management":
             "will automatically be included."
         )
 
-        else:
+    else:
 
         col_select, col_clear = st.columns(2)
 
