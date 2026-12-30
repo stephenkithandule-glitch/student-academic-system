@@ -12116,6 +12116,498 @@ elif page == "Examination Management":
         st.error(
             f"Could not retrieve examinations: {e}"
         )
+            # ========================================================
+    # EXAMINATION CLASS / SUBJECT / TEACHER ASSIGNMENTS
+    # ========================================================
+
+    st.markdown("---")
+    st.subheader("📋 Examination Class & Subject Assignments")
+
+    st.write(
+        "Select the classes and subjects participating in an "
+        "examination. SAM retrieves their allocated teachers "
+        "from the timetable."
+    )
+
+    try:
+
+        assignment_client = get_school_privileged_client()
+
+        # ----------------------------------------------------
+        # FETCH AVAILABLE EXAMINATIONS
+        # ----------------------------------------------------
+
+        assignment_exam_result = (
+            assignment_client.table("examinations")
+            .select("*")
+            .order("created_at", desc=True)
+            .execute()
+        )
+
+        available_exams = (
+            assignment_exam_result.data or []
+        )
+
+        if not available_exams:
+
+            st.info(
+                "Create an examination before configuring "
+                "its class and subject assignments."
+            )
+
+        else:
+
+            exam_lookup = {
+                str(exam["id"]): exam
+                for exam in available_exams
+            }
+
+            st.markdown("### Select Examination")
+
+            selected_exam_id = st.selectbox(
+                "Examination",
+                list(exam_lookup.keys()),
+                format_func=lambda exam_id: (
+                    f"{exam_lookup[exam_id]['exam_name']} | "
+                    f"{exam_lookup[exam_id]['academic_year']} | "
+                    f"Term {exam_lookup[exam_id]['term_number']} | "
+                    f"{exam_lookup[exam_id]['status'].upper()}"
+                ),
+                key="assignment_selected_examination"
+            )
+
+            selected_exam = exam_lookup[selected_exam_id]
+
+            exam_is_draft = (
+                selected_exam["status"] == "draft"
+            )
+
+            if exam_is_draft:
+
+                st.info(
+                    "This examination is in Draft status. "
+                    "You can configure its assignments."
+                )
+
+            else:
+
+                st.warning(
+                    "This examination is no longer in Draft status. "
+                    "Assignments are displayed as read-only."
+                )
+
+            # ------------------------------------------------
+            # FETCH EXISTING EXAMINATION ASSIGNMENTS
+            # ------------------------------------------------
+
+            existing_assignment_result = (
+                assignment_client.table(
+                    "examination_assignments"
+                )
+                .select("*")
+                .eq("examination_id", selected_exam_id)
+                .execute()
+            )
+
+            existing_assignments = (
+                existing_assignment_result.data or []
+            )
+
+            # ------------------------------------------------
+            # FETCH TIMETABLE TEACHERS
+            # ------------------------------------------------
+
+            timetable_teacher_result = (
+                assignment_client.table("tt_teachers")
+                .select(
+                    "id, full_name, teacher_code"
+                )
+                .execute()
+            )
+
+            timetable_teachers = (
+                timetable_teacher_result.data or []
+            )
+
+            teacher_lookup = {
+                str(teacher["id"]): teacher
+                for teacher in timetable_teachers
+            }
+
+            # ------------------------------------------------
+            # FETCH CLASS / SUBJECT ALLOCATIONS
+            # ------------------------------------------------
+
+            allocation_result = (
+                assignment_client.table("tt_class_teacher")
+                .select(
+                    "id, class_name, subject_name, teacher_id"
+                )
+                .execute()
+            )
+
+            timetable_allocations = (
+                allocation_result.data or []
+            )
+
+            # ------------------------------------------------
+            # MATCH TIMETABLE ALLOCATIONS WITH TEACHERS
+            # ------------------------------------------------
+
+            grouped_allocations = {}
+
+            unmapped_allocations = 0
+
+            for allocation in timetable_allocations:
+
+                class_name = str(
+                    allocation.get("class_name") or ""
+                ).strip()
+
+                subject_name = str(
+                    allocation.get("subject_name") or ""
+                ).strip()
+
+                teacher_id = allocation.get("teacher_id")
+
+                if not class_name or not subject_name:
+                    unmapped_allocations += 1
+                    continue
+
+                if teacher_id is None:
+                    unmapped_allocations += 1
+                    continue
+
+                teacher = teacher_lookup.get(
+                    str(teacher_id)
+                )
+
+                if not teacher:
+                    unmapped_allocations += 1
+                    continue
+
+                allocation_key = (
+                    class_name,
+                    subject_name
+                )
+
+                grouped_allocations.setdefault(
+                    allocation_key,
+                    {}
+                )[str(teacher_id)] = teacher
+
+            # ------------------------------------------------
+            # IDENTIFY UNAMBIGUOUS ASSIGNMENTS
+            # ------------------------------------------------
+
+            candidate_assignments = []
+            ambiguous_allocations = []
+
+            for allocation_key, teachers_for_class in (
+                grouped_allocations.items()
+            ):
+
+                if len(teachers_for_class) != 1:
+
+                    ambiguous_allocations.append(
+                        allocation_key
+                    )
+                    continue
+
+                teacher_id, teacher = next(
+                    iter(teachers_for_class.items())
+                )
+
+                candidate_assignments.append({
+                    "class_name": allocation_key[0],
+                    "subject_name": allocation_key[1],
+                    "teacher_id": int(teacher_id),
+                    "teacher_name": teacher["full_name"],
+                    "teacher_code": (
+                        teacher.get("teacher_code") or ""
+                    )
+                })
+
+            # ------------------------------------------------
+            # DISPLAY EXISTING ASSIGNMENTS
+            # ------------------------------------------------
+
+            st.markdown("---")
+            st.markdown("### Current Examination Assignments")
+
+            if existing_assignments:
+
+                existing_display = []
+
+                for item in existing_assignments:
+
+                    assigned_teacher = teacher_lookup.get(
+                        str(item["teacher_id"])
+                    )
+
+                    existing_display.append({
+                        "Class": item["class_name"],
+                        "Subject": item["subject_name"],
+                        "Teacher": (
+                            assigned_teacher["full_name"]
+                            if assigned_teacher
+                            else "Teacher not found"
+                        ),
+                        "Teacher Code": (
+                            assigned_teacher.get("teacher_code", "")
+                            if assigned_teacher
+                            else ""
+                        ),
+                        "Maximum Marks": item.get(
+                            "maximum_marks"
+                        ),
+                        "Status": item.get(
+                            "assignment_status"
+                        )
+                    })
+
+                st.dataframe(
+                    pd.DataFrame(existing_display),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            else:
+
+                st.info(
+                    "No classes or subjects have been assigned "
+                    "to this examination yet."
+                )
+
+            # ------------------------------------------------
+            # PREPARE AVAILABLE ASSIGNMENTS
+            # ------------------------------------------------
+
+            assigned_pairs = {
+                (
+                    item["class_name"].strip().casefold(),
+                    item["subject_name"].strip().casefold()
+                )
+                for item in existing_assignments
+            }
+
+            remaining_candidates = [
+                candidate
+                for candidate in candidate_assignments
+                if (
+                    candidate["class_name"].casefold(),
+                    candidate["subject_name"].casefold()
+                ) not in assigned_pairs
+            ]
+
+            if ambiguous_allocations:
+
+                st.warning(
+                    f"{len(ambiguous_allocations)} class-subject "
+                    "allocations have multiple different teachers. "
+                    "Resolve these timetable allocations before "
+                    "assigning them to an examination."
+                )
+
+            if unmapped_allocations:
+
+                st.warning(
+                    f"{unmapped_allocations} timetable allocation "
+                    "records have missing or unrecognised teacher "
+                    "information and were excluded."
+                )
+
+            # ------------------------------------------------
+            # ADD EXAMINATION ASSIGNMENT
+            # ------------------------------------------------
+
+            st.markdown("---")
+            st.markdown("### ➕ Add Class / Subject Assignment")
+
+            if not exam_is_draft:
+
+                st.info(
+                    "Assignments cannot be changed after "
+                    "the examination leaves Draft status."
+                )
+
+            elif not remaining_candidates:
+
+                st.success(
+                    "All unambiguous timetable allocations "
+                    "have already been assigned to this examination."
+                )
+
+            else:
+
+                candidate_options = sorted(
+                    remaining_candidates,
+                    key=lambda item: (
+                        item["class_name"],
+                        item["subject_name"]
+                    )
+                )
+
+                with st.form(
+                    key=f"add_assignment_{selected_exam_id}"
+                ):
+
+                    selected_candidate = st.selectbox(
+                        "Select Class and Subject",
+                        candidate_options,
+                        format_func=lambda item: (
+                            f"{item['class_name']} | "
+                            f"{item['subject_name']} | "
+                            f"{item['teacher_name']} "
+                            f"({item['teacher_code']})"
+                        )
+                    )
+
+                    assignment_maximum = st.number_input(
+                        "Maximum Marks for This Subject",
+                        min_value=1.0,
+                        max_value=1000.0,
+                        value=float(
+                            selected_exam["maximum_marks"]
+                        ),
+                        step=1.0
+                    )
+
+                    add_assignment = st.form_submit_button(
+                        "➕ Add Examination Assignment",
+                        type="primary",
+                        use_container_width=True
+                    )
+
+                if add_assignment:
+
+                    if selected_candidate:
+
+                        try:
+
+                            assignment_payload = {
+
+                                "examination_id": selected_exam_id,
+
+                                "class_name": (
+                                    selected_candidate["class_name"]
+                                ),
+
+                                "subject_name": (
+                                    selected_candidate["subject_name"]
+                                ),
+
+                                "teacher_id": (
+                                    selected_candidate["teacher_id"]
+                                ),
+
+                                "maximum_marks": float(
+                                    assignment_maximum
+                                ),
+
+                                "assignment_status": "assigned",
+
+                                "assigned_by": str(
+                                    st.session_state.username
+                                )
+                            }
+
+                            inserted_assignment = (
+                                assignment_client.table(
+                                    "examination_assignments"
+                                )
+                                .insert(assignment_payload)
+                                .select("*")
+                                .execute()
+                            )
+
+                            if inserted_assignment.data:
+
+                                new_assignment = (
+                                    inserted_assignment.data[0]
+                                )
+
+                                st.success(
+                                    f"Successfully assigned "
+                                    f"{selected_candidate['teacher_name']} "
+                                    f"to {selected_candidate['class_name']} "
+                                    f"— {selected_candidate['subject_name']}."
+                                )
+
+                                # --------------------------------
+                                # CENTRAL AUDIT:
+                                # EXAMINATION ASSIGNMENT CREATED
+                                # --------------------------------
+
+                                try:
+
+                                    write_audit_log(
+                                        module="Examinations",
+                                        action="examination_assignment_created",
+
+                                        description=(
+                                            f"Assigned "
+                                            f"{selected_candidate['teacher_name']} "
+                                            f"to {selected_candidate['class_name']} "
+                                            f"for {selected_candidate['subject_name']} "
+                                            f"in {selected_exam['exam_name']}."
+                                        ),
+
+                                        record_type="examination_assignment",
+
+                                        record_id=new_assignment["id"],
+
+                                        new_values={
+                                            "examination_id": selected_exam_id,
+                                            "examination_name": (
+                                                selected_exam["exam_name"]
+                                            ),
+                                            "class_name": (
+                                                selected_candidate["class_name"]
+                                            ),
+                                            "subject_name": (
+                                                selected_candidate["subject_name"]
+                                            ),
+                                            "teacher_id": (
+                                                selected_candidate["teacher_id"]
+                                            ),
+                                            "teacher_name": (
+                                                selected_candidate["teacher_name"]
+                                            ),
+                                            "maximum_marks": float(
+                                                assignment_maximum
+                                            )
+                                        },
+
+                                        status="success"
+                                    )
+
+                                except Exception as audit_error:
+
+                                    st.warning(
+                                        "Assignment was saved, but its "
+                                        "central audit event failed: "
+                                        f"{audit_error}"
+                                    )
+
+                            else:
+
+                                st.error(
+                                    "The examination assignment "
+                                    "could not be confirmed."
+                                )
+
+                        except Exception as e:
+
+                            st.error(
+                                f"Could not create examination assignment: {e}"
+                            )
+
+    except Exception as e:
+
+        st.error(
+            f"Could not load examination assignment data: {e}"
+        )
 
     # ============================================================
 # RESULTS ARCHIVE
