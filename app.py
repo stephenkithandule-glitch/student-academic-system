@@ -12029,7 +12029,7 @@ elif page == "Examination Management":
         if not exam_name.strip():
 
             st.error("Please enter an examination name.")
-                    elif (
+        elif (
             coverage_scope == "Selected Forms"
             and not selected_forms_for_exam
         ):
