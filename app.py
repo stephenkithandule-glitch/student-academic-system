@@ -13192,25 +13192,20 @@ elif page == "Examination Management":
 
                                 st.rerun()
 
-                            except Exception as sync_error:
+                                                        except Exception as sync_error:
 
                                 st.error(
                                     "Assignment reconciliation failed: "
                                     f"{sync_error}"
                                 )
 
-                else:
 
-                    st.warning(
-                        "This examination is not in Draft status. "
-                        "Assignment changes are disabled."
-                    )
+            else:
 
-    except Exception as e:
-
-        st.error(
-            f"Could not load examination assignment data: {e}"
-        )
+                st.warning(
+                    "This examination is not in Draft status. "
+                    "Assignment changes are disabled."
+                )
 
 
     # ============================================================
