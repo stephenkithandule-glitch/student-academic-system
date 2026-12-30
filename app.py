@@ -12510,76 +12510,230 @@ elif page == "Examination Management":
                         "before generating examination assignments."
                     )
 
-                # -------------------------------------------
-                # GENERATE / REFRESH ASSIGNMENTS
+                                # -------------------------------------------
+                # AUTOMATIC TIMETABLE RECONCILIATION
                 # -------------------------------------------
 
                 if exam_is_draft:
 
-                    if st.button(
-                        "🤖 Generate / Refresh Assignments from Timetable",
-                        type="primary",
-                        use_container_width=True,
-                        key=f"generate_exam_assignments_{selected_exam_id}"
-                    ):
+                    st.markdown("#### Review Timetable Reconciliation")
 
-                        if not selected_classes:
+                    # Existing assignments belonging to
+                    # the classes selected for this examination.
 
-                            st.error(
-                                "Please select at least one participating class."
-                            )
+                    selected_existing = [
+                        row
+                        for row in existing_assignments
+                        if row["class_name"] in selected_classes
+                    ]
 
-                        elif selected_ambiguities:
+                    expected_map = {
+                        (
+                            item["class_name"].strip().casefold(),
+                            item["subject_name"].strip().casefold()
+                        ): item
+                        for item in selected_candidates
+                    }
 
-                            st.error(
-                                "Resolve conflicting teacher allocations first."
-                            )
+                    existing_map = {
+                        (
+                            row["class_name"].strip().casefold(),
+                            row["subject_name"].strip().casefold()
+                        ): row
+                        for row in selected_existing
+                    }
 
-                        elif not selected_candidates:
+                    # Identify assignments to add or refresh.
 
-                            st.error(
-                                "No valid teacher assignments are available "
-                                "for the selected classes."
-                            )
+                    assignments_to_add = []
+                    assignments_to_update = []
+                    assignments_to_remove = []
 
-                        else:
+                    for key, expected in expected_map.items():
+
+                        current = existing_map.get(key)
+
+                        if current is None:
+
+                            assignments_to_add.append(expected)
+
+                        elif (
+                            int(current["teacher_id"])
+                            != int(expected["teacher_id"])
+                        ):
+
+                            assignments_to_update.append({
+                                "class": expected["class_name"],
+                                "subject": expected["subject_name"],
+                                "old_teacher_id": current["teacher_id"],
+                                "new_teacher_id": expected["teacher_id"],
+                                "new_teacher": expected["teacher_name"]
+                            })
+
+                    for key, current in existing_map.items():
+
+                        if key not in expected_map:
+
+                            assignments_to_remove.append(current)
+
+                    # ---------------------------------------
+                    # DISPLAY RECONCILIATION SUMMARY
+                    # ---------------------------------------
+
+                    st.markdown("**Proposed changes**")
+
+                    c1, c2, c3 = st.columns(3)
+
+                    c1.metric(
+                        "New assignments",
+                        len(assignments_to_add)
+                    )
+
+                    c2.metric(
+                        "Teacher corrections",
+                        len(assignments_to_update)
+                    )
+
+                    c3.metric(
+                        "Incorrect assignments to remove",
+                        len(assignments_to_remove)
+                    )
+
+                    if assignments_to_update:
+
+                        st.warning("Teacher allocation corrections")
+
+                        st.dataframe(
+                            pd.DataFrame(assignments_to_update),
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+                    if assignments_to_remove:
+
+                        st.warning(
+                            "The following assignments do not exist "
+                            "in the selected classes' timetable."
+                        )
+
+                        st.dataframe(
+                            pd.DataFrame([
+                                {
+                                    "Class": row["class_name"],
+                                    "Subject": row["subject_name"],
+                                    "Current Teacher ID": row["teacher_id"]
+                                }
+                                for row in assignments_to_remove
+                            ]),
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+                    # ---------------------------------------
+                    # VALIDATE BEFORE RECONCILIATION
+                    # ---------------------------------------
+
+                    allocation_ready = (
+                        bool(selected_classes)
+                        and bool(selected_candidates)
+                        and not selected_ambiguities
+                        and unmapped_allocations == 0
+                    )
+
+                    if unmapped_allocations:
+
+                        st.error(
+                            "Some timetable records have missing or "
+                            "unmatched teacher information. Resolve "
+                            "these before synchronising assignments."
+                        )
+
+                    if selected_ambiguities:
+
+                        st.error(
+                            "Resolve multiple-teacher allocations "
+                            "in the timetable first."
+                        )
+
+                    # ---------------------------------------
+                    # CONFIRM RECONCILIATION
+                    # ---------------------------------------
+
+                    if allocation_ready:
+
+                        confirm_reconciliation = st.checkbox(
+                            "I have reviewed the proposed changes "
+                            "and confirm that the timetable is correct.",
+                            key=f"confirm_reconciliation_{selected_exam_id}"
+                        )
+
+                        if st.button(
+                            "🔄 Synchronise Examination Assignments",
+                            type="primary",
+                            disabled=not confirm_reconciliation,
+                            use_container_width=True,
+                            key=f"sync_exam_assignments_{selected_exam_id}"
+                        ):
 
                             try:
 
-                                # Build assignments directly
-                                # from the existing timetable.
+                                # Refresh existing database records
+                                # immediately before modifying them.
+
+                                fresh_existing = (
+                                    assignment_client.table(
+                                        "examination_assignments"
+                                    )
+                                    .select("*")
+                                    .eq(
+                                        "examination_id",
+                                        selected_exam_id
+                                    )
+                                    .in_(
+                                        "class_name",
+                                        selected_classes
+                                    )
+                                    .execute()
+                                )
+
+                                fresh_rows = (
+                                    fresh_existing.data or []
+                                )
+
+                                expected_keys = set(
+                                    expected_map.keys()
+                                )
+
+                                fresh_remove = [
+                                    row
+                                    for row in fresh_rows
+                                    if (
+                                        row["class_name"].strip().casefold(),
+                                        row["subject_name"].strip().casefold()
+                                    ) not in expected_keys
+                                ]
+
+                                # Save and refresh all expected
+                                # class-subject-teacher allocations.
 
                                 automatic_payload = [
-
                                     {
                                         "examination_id": selected_exam_id,
-
                                         "class_name": item["class_name"],
-
                                         "subject_name": item["subject_name"],
-
                                         "teacher_id": item["teacher_id"],
-
                                         "maximum_marks": float(
                                             selected_exam["maximum_marks"]
                                         ),
-
                                         "assignment_status": "assigned",
-
                                         "assigned_by": str(
                                             st.session_state.username
                                         )
                                     }
-
                                     for item in selected_candidates
                                 ]
 
-                                # UPSERT prevents duplicate assignments.
-                                # If the timetable teacher changes while
-                                # this examination is still a draft,
-                                # the assignment is refreshed.
-
-                                generated_result = (
+                                upsert_result = (
                                     assignment_client.table(
                                         "examination_assignments"
                                     )
@@ -12591,111 +12745,111 @@ elif page == "Examination Management":
                                             "subject_name"
                                         )
                                     )
-                                    .select(
-                                        "id, class_name, subject_name, teacher_id"
-                                    )
+                                    .select("*")
                                     .execute()
                                 )
 
-                                generated_rows = (
-                                    generated_result.data or []
+                                upserted_rows = (
+                                    upsert_result.data or []
                                 )
 
-                                if not generated_rows:
+                                if len(upserted_rows) != len(
+                                    automatic_payload
+                                ):
 
-                                    st.error(
-                                        "SAM did not confirm the "
-                                        "generated examination assignments."
+                                    raise RuntimeError(
+                                        "SAM could not confirm all "
+                                        "expected teacher assignments. "
+                                        "Check the database before retrying."
                                     )
 
-                                else:
+                                # Remove extra assignments only
+                                # within the selected classes.
 
-                                    st.success(
-                                        f"Successfully generated or refreshed "
-                                        f"{len(generated_rows)} examination "
-                                        "teacher registers."
+                                removed_ids = [
+                                    row["id"]
+                                    for row in fresh_remove
+                                ]
+
+                                if removed_ids:
+
+                                    assignment_client.table(
+                                        "examination_assignments"
+                                    ).delete().in_(
+                                        "id",
+                                        removed_ids
+                                    ).execute()
+
+                                # --------------------------------
+                                # CENTRAL AUDIT
+                                # --------------------------------
+
+                                try:
+
+                                    write_audit_log(
+                                        module="Examinations",
+
+                                        action="examination_assignments_reconciled",
+
+                                        description=(
+                                            f"Reconciled timetable assignments "
+                                            f"for {selected_exam['exam_name']}."
+                                        ),
+
+                                        record_type="examination",
+
+                                        record_id=selected_exam_id,
+
+                                        old_values={
+                                            "assignments": fresh_rows
+                                        },
+
+                                        new_values={
+                                            "classes": selected_classes,
+                                            "assignments": upserted_rows,
+                                            "assignments_removed": fresh_remove,
+                                            "assignment_count": len(
+                                                upserted_rows
+                                            )
+                                        },
+
+                                        reason=(
+                                            "Reconciled automatically "
+                                            "against the school timetable."
+                                        ),
+
+                                        status="success"
                                     )
 
-                                    # --------------------------------
-                                    # CENTRAL AUDIT
-                                    # --------------------------------
+                                except Exception as audit_error:
 
-                                    try:
+                                    st.warning(
+                                        "Assignments were synchronised, "
+                                        "but the audit event failed: "
+                                        f"{audit_error}"
+                                    )
 
-                                        write_audit_log(
-                                            module="Examinations",
+                                st.success(
+                                    f"Successfully synchronised "
+                                    f"{len(upserted_rows)} teacher registers. "
+                                    f"Removed {len(removed_ids)} incorrect "
+                                    "assignments."
+                                )
 
-                                            action="examination_assignments_generated",
+                                st.rerun()
 
-                                            description=(
-                                                f"Automatically generated "
-                                                f"{len(generated_rows)} "
-                                                f"teacher assignments for "
-                                                f"{selected_exam['exam_name']}."
-                                            ),
-
-                                            record_type="examination",
-
-                                            record_id=selected_exam_id,
-
-                                            new_values={
-                                                "examination_name": (
-                                                    selected_exam["exam_name"]
-                                                ),
-
-                                                "classes": selected_classes,
-
-                                                "assignment_count": (
-                                                    len(generated_rows)
-                                                ),
-
-                                                "assignments": [
-                                                    {
-                                                        "class_name": row[
-                                                            "class_name"
-                                                        ],
-                                                        "subject_name": row[
-                                                            "subject_name"
-                                                        ],
-                                                        "teacher_id": row[
-                                                            "teacher_id"
-                                                        ]
-                                                    }
-                                                    for row in generated_rows
-                                                ]
-                                            },
-
-                                            reason=(
-                                                "Automatic allocation "
-                                                "from timetable records."
-                                            ),
-
-                                            status="success"
-                                        )
-
-                                    except Exception as audit_error:
-
-                                        st.warning(
-                                            "Assignments were saved, "
-                                            "but central audit logging failed: "
-                                            f"{audit_error}"
-                                        )
-
-                                    st.rerun()
-
-                            except Exception as assignment_error:
+                            except Exception as sync_error:
 
                                 st.error(
-                                    "Could not generate examination "
-                                    "assignments: "
-                                    f"{assignment_error}"
+                                    "Assignment reconciliation failed: "
+                                    f"{sync_error}"
                                 )
 
                 else:
 
                     st.warning(
                         "This examination is not in Draft status. "
-                        "Automatic assignment changes are disabled."
+                        "Assignment changes are disabled."
                     )
 
     except Exception as e:
