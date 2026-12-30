@@ -12801,7 +12801,7 @@ elif page == "Examination Management":
                     + ", ".join(classes_without_allocations)
                 )
 
-            # -----------------------------------------------
+                        # -----------------------------------------------
             # BUILD ASSIGNMENT PREVIEW
             # -----------------------------------------------
 
@@ -12819,35 +12819,39 @@ elif page == "Examination Management":
                 for item in selected_candidates
             ]
 
-                st.markdown("#### Automatic Assignment Preview")
+            st.markdown("#### Automatic Assignment Preview")
 
-                if preview_rows:
+            if preview_rows:
 
-                    st.dataframe(
-                        pd.DataFrame(preview_rows),
-                        use_container_width=True,
-                        hide_index=True
-                    )
+                st.dataframe(
+                    pd.DataFrame(preview_rows),
+                    use_container_width=True,
+                    hide_index=True
+                )
 
-                    st.metric(
-                        "Teacher Registers to Generate",
-                        len(preview_rows)
-                    )
+                st.metric(
+                    "Teacher Registers to Generate",
+                    len(preview_rows)
+                )
 
-                else:
+            else:
 
-                    st.info(
-                        "Select participating classes to preview "
-                        "their subject teachers."
-                    )
+                st.info(
+                    "No teacher registers are available "
+                    "for the selected examination coverage."
+                )
 
-                if selected_ambiguities:
+            # -----------------------------------------------
+            # CHECK TEACHER ALLOCATION CONFLICTS
+            # -----------------------------------------------
 
-                    st.error(
-                        "Some selected classes have conflicting "
-                        "teacher allocations. Correct the timetable "
-                        "before generating examination assignments."
-                    )
+            if selected_ambiguities:
+
+                st.error(
+                    "Some selected classes have conflicting "
+                    "teacher allocations. Correct the timetable "
+                    "before generating examination assignments."
+                )
 
                                 # -------------------------------------------
                 # AUTOMATIC TIMETABLE RECONCILIATION
