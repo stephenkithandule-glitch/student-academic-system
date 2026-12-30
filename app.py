@@ -12380,234 +12380,316 @@ elif page == "Examination Management":
                 )
 
             # ------------------------------------------------
-            # PREPARE AVAILABLE ASSIGNMENTS
+           
+            # ------------------------------------------------
+            # AUTOMATIC TEACHER ALLOCATION FROM TIMETABLE
             # ------------------------------------------------
 
-            assigned_pairs = {
-                (
-                    item["class_name"].strip().casefold(),
-                    item["subject_name"].strip().casefold()
-                )
-                for item in existing_assignments
-            }
+            st.markdown("---")
+            st.markdown("### 🤖 Automatic Teacher Allocation")
 
-            remaining_candidates = [
-                candidate
-                for candidate in candidate_assignments
-                if (
-                    candidate["class_name"].casefold(),
-                    candidate["subject_name"].casefold()
-                ) not in assigned_pairs
-            ]
+            st.info(
+                "SAM automatically identifies teachers from the "
+                "existing timetable. The Exams Officer only selects "
+                "which classes participate in this examination."
+            )
+
+            # -----------------------------------------------
+            # CHECK ALLOCATION QUALITY
+            # -----------------------------------------------
 
             if ambiguous_allocations:
 
                 st.warning(
                     f"{len(ambiguous_allocations)} class-subject "
-                    "allocations have multiple different teachers. "
-                    "Resolve these timetable allocations before "
-                    "assigning them to an examination."
+                    "combinations have multiple teacher allocations."
+                )
+
+                st.dataframe(
+                    pd.DataFrame(
+                        [
+                            {
+                                "Class": item[0],
+                                "Subject": item[1],
+                                "Issue": "Multiple allocated teachers"
+                            }
+                            for item in ambiguous_allocations
+                        ]
+                    ),
+                    use_container_width=True,
+                    hide_index=True
                 )
 
             if unmapped_allocations:
 
                 st.warning(
-                    f"{unmapped_allocations} timetable allocation "
-                    "records have missing or unrecognised teacher "
-                    "information and were excluded."
+                    f"{unmapped_allocations} timetable records "
+                    "have missing or unmatched teacher information."
                 )
 
-            # ------------------------------------------------
-            # ADD EXAMINATION ASSIGNMENT
-            # ------------------------------------------------
+            # -----------------------------------------------
+            # IDENTIFY AVAILABLE CLASSES
+            # -----------------------------------------------
 
-            st.markdown("---")
-            st.markdown("### ➕ Add Class / Subject Assignment")
+            available_classes = sorted({
+                item["class_name"]
+                for item in candidate_assignments
+            })
 
-            if not exam_is_draft:
+            if not available_classes:
 
-                st.info(
-                    "Assignments cannot be changed after "
-                    "the examination leaves Draft status."
-                )
-
-            elif not remaining_candidates:
-
-                st.success(
-                    "All unambiguous timetable allocations "
-                    "have already been assigned to this examination."
+                st.error(
+                    "No valid class-subject-teacher allocations "
+                    "were found in the timetable."
                 )
 
             else:
 
-                candidate_options = sorted(
-                    remaining_candidates,
-                    key=lambda item: (
-                        item["class_name"],
-                        item["subject_name"]
-                    )
+                selected_classes = st.multiselect(
+                    "Select classes participating in this examination",
+                    options=available_classes,
+                    default=[],
+                    key=f"auto_exam_classes_{selected_exam_id}"
                 )
 
-                with st.form(
-                    key=f"add_assignment_{selected_exam_id}"
-                ):
+                # -------------------------------------------
+                # BUILD AUTOMATIC ASSIGNMENT PREVIEW
+                # -------------------------------------------
 
-                    selected_candidate = st.selectbox(
-                        "Select Class and Subject",
-                        candidate_options,
-                        format_func=lambda item: (
-                            f"{item['class_name']} | "
-                            f"{item['subject_name']} | "
-                            f"{item['teacher_name']} "
-                            f"({item['teacher_code']})"
-                        )
+                selected_candidates = [
+                    item
+                    for item in candidate_assignments
+                    if item["class_name"] in selected_classes
+                ]
+
+                selected_ambiguities = [
+                    item
+                    for item in ambiguous_allocations
+                    if item[0] in selected_classes
+                ]
+
+                preview_rows = [
+                    {
+                        "Class": item["class_name"],
+                        "Subject": item["subject_name"],
+                        "Teacher": item["teacher_name"],
+                        "Teacher Code": item["teacher_code"],
+                        "Teacher ID": item["teacher_id"],
+                        "Maximum Marks": selected_exam["maximum_marks"]
+                    }
+                    for item in selected_candidates
+                ]
+
+                st.markdown("#### Automatic Assignment Preview")
+
+                if preview_rows:
+
+                    st.dataframe(
+                        pd.DataFrame(preview_rows),
+                        use_container_width=True,
+                        hide_index=True
                     )
 
-                    assignment_maximum = st.number_input(
-                        "Maximum Marks for This Subject",
-                        min_value=1.0,
-                        max_value=1000.0,
-                        value=float(
-                            selected_exam["maximum_marks"]
-                        ),
-                        step=1.0
+                    st.metric(
+                        "Teacher Registers to Generate",
+                        len(preview_rows)
                     )
 
-                    add_assignment = st.form_submit_button(
-                        "➕ Add Examination Assignment",
+                else:
+
+                    st.info(
+                        "Select participating classes to preview "
+                        "their subject teachers."
+                    )
+
+                if selected_ambiguities:
+
+                    st.error(
+                        "Some selected classes have conflicting "
+                        "teacher allocations. Correct the timetable "
+                        "before generating examination assignments."
+                    )
+
+                # -------------------------------------------
+                # GENERATE / REFRESH ASSIGNMENTS
+                # -------------------------------------------
+
+                if exam_is_draft:
+
+                    if st.button(
+                        "🤖 Generate / Refresh Assignments from Timetable",
                         type="primary",
-                        use_container_width=True
-                    )
+                        use_container_width=True,
+                        key=f"generate_exam_assignments_{selected_exam_id}"
+                    ):
 
-                if add_assignment:
-
-                    if selected_candidate:
-
-                        try:
-
-                            assignment_payload = {
-
-                                "examination_id": selected_exam_id,
-
-                                "class_name": (
-                                    selected_candidate["class_name"]
-                                ),
-
-                                "subject_name": (
-                                    selected_candidate["subject_name"]
-                                ),
-
-                                "teacher_id": (
-                                    selected_candidate["teacher_id"]
-                                ),
-
-                                "maximum_marks": float(
-                                    assignment_maximum
-                                ),
-
-                                "assignment_status": "assigned",
-
-                                "assigned_by": str(
-                                    st.session_state.username
-                                )
-                            }
-
-                            inserted_assignment = (
-                                assignment_client.table(
-                                    "examination_assignments"
-                                )
-                                .insert(assignment_payload)
-                                .select("*")
-                                .execute()
-                            )
-
-                            if inserted_assignment.data:
-
-                                new_assignment = (
-                                    inserted_assignment.data[0]
-                                )
-
-                                st.success(
-                                    f"Successfully assigned "
-                                    f"{selected_candidate['teacher_name']} "
-                                    f"to {selected_candidate['class_name']} "
-                                    f"— {selected_candidate['subject_name']}."
-                                )
-
-                                # --------------------------------
-                                # CENTRAL AUDIT:
-                                # EXAMINATION ASSIGNMENT CREATED
-                                # --------------------------------
-
-                                try:
-
-                                    write_audit_log(
-                                        module="Examinations",
-                                        action="examination_assignment_created",
-
-                                        description=(
-                                            f"Assigned "
-                                            f"{selected_candidate['teacher_name']} "
-                                            f"to {selected_candidate['class_name']} "
-                                            f"for {selected_candidate['subject_name']} "
-                                            f"in {selected_exam['exam_name']}."
-                                        ),
-
-                                        record_type="examination_assignment",
-
-                                        record_id=new_assignment["id"],
-
-                                        new_values={
-                                            "examination_id": selected_exam_id,
-                                            "examination_name": (
-                                                selected_exam["exam_name"]
-                                            ),
-                                            "class_name": (
-                                                selected_candidate["class_name"]
-                                            ),
-                                            "subject_name": (
-                                                selected_candidate["subject_name"]
-                                            ),
-                                            "teacher_id": (
-                                                selected_candidate["teacher_id"]
-                                            ),
-                                            "teacher_name": (
-                                                selected_candidate["teacher_name"]
-                                            ),
-                                            "maximum_marks": float(
-                                                assignment_maximum
-                                            )
-                                        },
-
-                                        status="success"
-                                    )
-
-                                except Exception as audit_error:
-
-                                    st.warning(
-                                        "Assignment was saved, but its "
-                                        "central audit event failed: "
-                                        f"{audit_error}"
-                                    )
-
-                            else:
-
-                                st.error(
-                                    "The examination assignment "
-                                    "could not be confirmed."
-                                )
-
-                        except Exception as e:
+                        if not selected_classes:
 
                             st.error(
-                                f"Could not create examination assignment: {e}"
+                                "Please select at least one participating class."
                             )
 
-    except Exception as e:
+                        elif selected_ambiguities:
 
-        st.error(
-            f"Could not load examination assignment data: {e}"
-        )
+                            st.error(
+                                "Resolve conflicting teacher allocations first."
+                            )
+
+                        elif not selected_candidates:
+
+                            st.error(
+                                "No valid teacher assignments are available "
+                                "for the selected classes."
+                            )
+
+                        else:
+
+                            try:
+
+                                # Build assignments directly
+                                # from the existing timetable.
+
+                                automatic_payload = [
+
+                                    {
+                                        "examination_id": selected_exam_id,
+
+                                        "class_name": item["class_name"],
+
+                                        "subject_name": item["subject_name"],
+
+                                        "teacher_id": item["teacher_id"],
+
+                                        "maximum_marks": float(
+                                            selected_exam["maximum_marks"]
+                                        ),
+
+                                        "assignment_status": "assigned",
+
+                                        "assigned_by": str(
+                                            st.session_state.username
+                                        )
+                                    }
+
+                                    for item in selected_candidates
+                                ]
+
+                                # UPSERT prevents duplicate assignments.
+                                # If the timetable teacher changes while
+                                # this examination is still a draft,
+                                # the assignment is refreshed.
+
+                                generated_result = (
+                                    assignment_client.table(
+                                        "examination_assignments"
+                                    )
+                                    .upsert(
+                                        automatic_payload,
+                                        on_conflict=(
+                                            "examination_id,"
+                                            "class_name,"
+                                            "subject_name"
+                                        )
+                                    )
+                                    .select(
+                                        "id, class_name, subject_name, teacher_id"
+                                    )
+                                    .execute()
+                                )
+
+                                generated_rows = (
+                                    generated_result.data or []
+                                )
+
+                                if not generated_rows:
+
+                                    st.error(
+                                        "SAM did not confirm the "
+                                        "generated examination assignments."
+                                    )
+
+                                else:
+
+                                    st.success(
+                                        f"Successfully generated or refreshed "
+                                        f"{len(generated_rows)} examination "
+                                        "teacher registers."
+                                    )
+
+                                    # --------------------------------
+                                    # CENTRAL AUDIT
+                                    # --------------------------------
+
+                                    try:
+
+                                        write_audit_log(
+                                            module="Examinations",
+
+                                            action="examination_assignments_generated",
+
+                                            description=(
+                                                f"Automatically generated "
+                                                f"{len(generated_rows)} "
+                                                f"teacher assignments for "
+                                                f"{selected_exam['exam_name']}."
+                                            ),
+
+                                            record_type="examination",
+
+                                            record_id=selected_exam_id,
+
+                                            new_values={
+                                                "examination_name": (
+                                                    selected_exam["exam_name"]
+                                                ),
+
+                                                "classes": selected_classes,
+
+                                                "assignment_count": (
+                                                    len(generated_rows)
+                                                ),
+
+                                                "assignments": [
+                                                    {
+                                                        "class_name": row[
+                                                            "class_name"
+                                                        ],
+                                                        "subject_name": row[
+                                                            "subject_name"
+                                                        ],
+                                                        "teacher_id": row[
+                                                            "teacher_id"
+                                                        ]
+                                                    }
+                                                    for row in generated_rows
+                                                ]
+                                            },
+
+                                            reason=(
+                                                "Automatic allocation "
+                                                "from timetable records."
+                                            ),
+
+                                            status="success"
+                                        )
+
+                                    except Exception as audit_error:
+
+                                        st.warning(
+                                            "Assignments were saved, "
+                                            "but central audit logging failed: "
+                                            f"{audit_error}"
+                                        )
+
+                                    st.rerun()
+
+                else:
+
+                    st.warning(
+                        "This examination is not in Draft status. "
+                        "Automatic assignment changes are disabled."
+                    )
+
 
     # ============================================================
 # RESULTS ARCHIVE
