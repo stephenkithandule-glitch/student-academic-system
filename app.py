@@ -3406,6 +3406,26 @@ def tt_teacher_load_report():
     """Calculate each teacher's weekly load from assignments."""
     try:
         teachers = supabase.table("tt_teachers").select("*").execute().data or []
+            # Use only timetable profiles linked to active teacher accounts
+    teacher_users = (
+        supabase.table("users")
+        .select("teacher_code")
+        .eq("role", "teacher")
+        .execute()
+        .data or []
+    )
+
+    active_teacher_codes = {
+        str(u.get("teacher_code")).strip()
+        for u in teacher_users
+        if u.get("teacher_code")
+    }
+
+    teachers = [
+        t for t in teachers
+        if str(t.get("teacher_code", "")).strip()
+        in active_teacher_codes
+    ]
         assignments = supabase.table("tt_class_teacher").select("*").execute().data or []
 
         teacher_by_id = {t["id"]: t for t in teachers}
