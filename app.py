@@ -12683,6 +12683,14 @@ elif page == "Examination Management":
 
                                     st.rerun()
 
+                            except Exception as assignment_error:
+
+                                st.error(
+                                    "Could not generate examination "
+                                    "assignments: "
+                                    f"{assignment_error}"
+                                )
+
                 else:
 
                     st.warning(
