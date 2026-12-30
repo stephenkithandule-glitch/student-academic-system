@@ -13206,6 +13206,11 @@ elif page == "Examination Management":
                     "This examination is not in Draft status. "
                     "Assignment changes are disabled."
                 )
+    except Exception as e:
+
+        st.error(
+            f"Could not load examination assignment data: {e}"
+        )
 
     # ============================================================
 # RESULTS ARCHIVE
