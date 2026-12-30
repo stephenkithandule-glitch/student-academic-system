@@ -12691,7 +12691,7 @@ elif page == "Examination Management":
                                     f"{assignment_error}"
                                 )
 
-                                else:
+                else:
 
                     st.warning(
                         "This examination is not in Draft status. "
