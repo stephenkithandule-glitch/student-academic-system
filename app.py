@@ -2889,6 +2889,43 @@ def tt_generate_timetable(max_seconds=300):
             "teacher_id": a["teacher_id"],
             "ppw": int(a["periods_per_week"] or 0),
         })
+            # ---- Read configured rooms ----
+    room_result = (
+        supabase.table("tt_rooms")
+        .select("id, room_name, capacity, mapped_subjects")
+        .execute()
+    )
+
+    configured_rooms = room_result.data or []
+
+    # Build subject -> eligible rooms mapping
+    subject_rooms = {}
+
+    for room in configured_rooms:
+        room_name = room.get("room_name")
+        mapped_subjects = room.get("mapped_subjects") or ""
+
+        if not room_name:
+            continue
+
+        # Mappings are stored as comma-separated subject names
+        if isinstance(mapped_subjects, str):
+            mapped_list = [
+                subject.strip()
+                for subject in mapped_subjects.split(",")
+                if subject.strip()
+            ]
+        elif isinstance(mapped_subjects, list):
+            mapped_list = [
+                str(subject).strip()
+                for subject in mapped_subjects
+                if str(subject).strip()
+            ]
+        else:
+            mapped_list = []
+
+        for subject in mapped_list:
+            subject_rooms.setdefault(subject, []).append(room)
 
     # ---- Model ----
     model = cp_model.CpModel()
@@ -2901,6 +2938,65 @@ def tt_generate_timetable(max_seconds=300):
         for di in range(len(days)):
             for pi in range(len(period_nos)):
                 x[(c, s, di, pi)] = model.NewBoolVar(f"x_{c}_{s}_{di}_{pi}")
+                    # ---- Room assignment variables ----
+    room_x = {}
+
+    # A mapped subject must use one of its eligible configured rooms.
+    for d in demand:
+        c = d["class"]
+        s = d["subject"]
+
+        eligible_rooms = subject_rooms.get(s, [])
+
+        if not eligible_rooms:
+            continue
+
+        for di in range(len(days)):
+            for pi in range(len(period_nos)):
+
+                key = (c, s, di, pi)
+
+                room_vars = []
+
+                for ri, room in enumerate(eligible_rooms):
+
+                    rv = model.NewBoolVar(
+                        f"room_{c}_{s}_{di}_{pi}_{ri}"
+                    )
+
+                    room_x[
+                        (c, s, di, pi, room["id"])
+                    ] = rv
+
+                    room_vars.append(rv)
+
+                # If the lesson is scheduled, it must occupy
+                # exactly one eligible room.
+                model.Add(
+                    sum(room_vars) == x[key]
+                )
+
+    # ---- Room occupancy constraint ----
+    # A physical room can host only one class at a time.
+    room_usage = {}
+
+    for key, rv in room_x.items():
+
+        c, s, di, pi, room_id = key
+
+        occupancy_key = (room_id, di, pi)
+
+        room_usage.setdefault(
+            occupancy_key, []
+        ).append(rv)
+
+    for occupancy_key, vars_list in room_usage.items():
+
+        if len(vars_list) > 1:
+
+            model.Add(
+                sum(vars_list) <= 1
+            )
 
         # Constraint 1: each class has exactly one subject per (day, period)
     for c in all_classes:
@@ -3087,26 +3183,49 @@ def tt_generate_timetable(max_seconds=300):
     # ---- Save result ----
     supabase.table("tt_generated").delete().neq("id", 0).execute()
 
+        # ---- Build timetable rows with solver-selected rooms ----
     rows_to_insert = []
+
     for d in demand:
-        c, s, tid = d["class"], d["subject"], d["teacher_id"]
+
+        c = d["class"]
+        s = d["subject"]
+        tid = d["teacher_id"]
+
+        eligible_rooms = subject_rooms.get(s, [])
+
         for di in range(len(days)):
             for pi in range(len(period_nos)):
-                if solver.Value(x[(c, s, di, pi)]) == 1:
-                    room = None
-                    if s in ["Chemistry", "Biology", "Physics"]:
-                        room = "Science Lab"
-                    elif s in ["Computer", "Computer Studies"]:
-                        room = "Computer Lab"
-                    rows_to_insert.append({
-                        "class_name": c,
-                        "day_of_week": days[di],
-                        "period_no": period_nos[pi],
-                        "subject_name": s,
-                        "teacher_id": tid,
-                        "room": room,
-                    })
 
+                if solver.Value(x[(c, s, di, pi)]) != 1:
+                    continue
+
+                room_name = None
+
+                # Retrieve the room selected by the solver
+                for room in eligible_rooms:
+
+                    room_key = (
+                        c,
+                        s,
+                        di,
+                        pi,
+                        room["id"]
+                    )
+
+                    if solver.Value(room_x[room_key]) == 1:
+
+                        room_name = room["room_name"]
+                        break
+
+                rows_to_insert.append({
+                    "class_name": c,
+                    "day_of_week": days[di],
+                    "period_no": period_nos[pi],
+                    "subject_name": s,
+                    "teacher_id": tid,
+                    "room": room_name,
+                })
     # Insert in chunks to avoid big requests
     chunk_size = 500
     for i in range(0, len(rows_to_insert), chunk_size):
