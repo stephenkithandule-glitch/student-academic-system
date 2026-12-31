@@ -2938,65 +2938,7 @@ def tt_generate_timetable(max_seconds=300):
         for di in range(len(days)):
             for pi in range(len(period_nos)):
                 x[(c, s, di, pi)] = model.NewBoolVar(f"x_{c}_{s}_{di}_{pi}")
-                    # ---- Room assignment variables ----
-    room_x = {}
-
-    # A mapped subject must use one of its eligible configured rooms.
-    for d in demand:
-        c = d["class"]
-        s = d["subject"]
-
-        eligible_rooms = subject_rooms.get(s, [])
-
-        if not eligible_rooms:
-            continue
-
-        for di in range(len(days)):
-            for pi in range(len(period_nos)):
-
-                key = (c, s, di, pi)
-
-                room_vars = []
-
-                for ri, room in enumerate(eligible_rooms):
-
-                    rv = model.NewBoolVar(
-                        f"room_{c}_{s}_{di}_{pi}_{ri}"
-                    )
-
-                    room_x[
-                        (c, s, di, pi, room["id"])
-                    ] = rv
-
-                    room_vars.append(rv)
-
-                # If the lesson is scheduled, it must occupy
-                # exactly one eligible room.
-                model.Add(
-                    sum(room_vars) == x[key]
-                )
-
-    # ---- Room occupancy constraint ----
-    # A physical room can host only one class at a time.
-    room_usage = {}
-
-    for key, rv in room_x.items():
-
-        c, s, di, pi, room_id = key
-
-        occupancy_key = (room_id, di, pi)
-
-        room_usage.setdefault(
-            occupancy_key, []
-        ).append(rv)
-
-    for occupancy_key, vars_list in room_usage.items():
-
-        if len(vars_list) > 1:
-
-            model.Add(
-                sum(vars_list) <= 1
-            )
+                    
 
         # Constraint 1: each class has exactly one subject per (day, period)
     for c in all_classes:
@@ -3144,19 +3086,128 @@ def tt_generate_timetable(max_seconds=300):
                     if not ((di == mon_idx and pi == p1_idx) or (di == fri_idx and pi == p1_idx)):
                         model.Add(x[(c, "Assembly", di, pi)] == 0)
 
-    # Constraint 5: Doubles for Chemistry and Biology (2 consecutive periods)
+        # =====================================================
+    # CONSTRAINT 5: MANDATORY PRACTICAL DOUBLE LESSONS
+    # =====================================================
+
+    practical_pair_vars = {}
+    practical_room_usage = {}
+
     for d in demand:
-        if d["subject"] in ["Chemistry", "Biology"] and subject_by_name.get(d["subject"], {}).get("has_double"):
-            c, s = d["class"], d["subject"]
-            # At least one consecutive pair must be on the same day
-            double_options = []
-            for di in range(len(days)):
-                for pi in range(len(period_nos) - 1):
-                    pair_var = model.NewBoolVar(f"pair_{c}_{s}_{di}_{pi}")
-                    model.Add(pair_var <= x[(c, s, di, pi)])
-                    model.Add(pair_var <= x[(c, s, di, pi + 1)])
-                    double_options.append(pair_var)
-            model.Add(sum(double_options) >= 1)
+        c = d["class"]
+        s = d["subject"]
+
+        subject_config = subject_by_name.get(s, {})
+
+        requires_lab = subject_config.get("requires_lab", False)
+        has_double = subject_config.get("has_double", False)
+
+        if not requires_lab or not has_double:
+            continue
+
+        lab_type = subject_config.get("lab_type")
+
+        try:
+            double_count = int(
+                subject_config.get("double_count") or 1
+            )
+        except (TypeError, ValueError):
+            double_count = 1
+
+        if double_count < 1:
+            continue
+
+        # Find the configured physical room
+        lab_room = next(
+            (
+                room for room in configured_rooms
+                if room.get("room_name") == lab_type
+            ),
+            None
+        )
+
+        if not lab_room:
+            return {
+                "success": False,
+                "message": (
+                    f"Required lab '{lab_type}' for {s} "
+                    f"is not registered in tt_rooms."
+                ),
+                "stats": {}
+            }
+
+        pair_options = []
+
+        for di in range(len(days)):
+            for pi in range(len(period_nos) - 1):
+
+                # Only consecutive period numbers can form a double
+                if period_nos[pi + 1] != period_nos[pi] + 1:
+                    continue
+
+                pair_var = model.NewBoolVar(
+                    f"practical_{c}_{s}_{di}_{pi}"
+                )
+
+                first_key = (c, s, di, pi)
+                second_key = (c, s, di, pi + 1)
+
+                model.Add(pair_var <= x[first_key])
+                model.Add(pair_var <= x[second_key])
+
+                pair_options.append(pair_var)
+
+                practical_pair_vars[
+                    (c, s, di, pi)
+                ] = pair_var
+
+                # Reserve the lab for both periods
+                practical_room_usage.setdefault(
+                    (lab_room["id"], di, pi), []
+                ).append(pair_var)
+
+                practical_room_usage.setdefault(
+                    (lab_room["id"], di, pi + 1), []
+                ).append(pair_var)
+
+        # Exactly the configured number of practical doubles
+        model.Add(
+            sum(pair_options) == double_count
+        )
+
+        # Prevent overlapping double sessions
+        for di in range(len(days)):
+            for pi in range(len(period_nos)):
+
+                overlapping_pairs = []
+
+                if (c, s, di, pi) in practical_pair_vars:
+                    overlapping_pairs.append(
+                        practical_pair_vars[(c, s, di, pi)]
+                    )
+
+                if pi > 0 and (
+                    c, s, di, pi - 1
+                ) in practical_pair_vars:
+                    overlapping_pairs.append(
+                        practical_pair_vars[(c, s, di, pi - 1)]
+                    )
+
+                if overlapping_pairs:
+                    model.Add(
+                        sum(overlapping_pairs) <= 1
+                    )
+
+    # =====================================================
+    # PRACTICAL LAB OCCUPANCY
+    # One class per physical lab per period
+    # =====================================================
+
+    for occupancy_key, vars_list in practical_room_usage.items():
+        if len(vars_list) > 1:
+            model.Add(
+                sum(vars_list) <= 1
+            )
 
             # Constraint 6: No Free Study on Mon P1 or Fri P1 (only if Free Study exists)
     for c in all_classes:
@@ -3182,20 +3233,54 @@ def tt_generate_timetable(max_seconds=300):
 
     # ---- Save result ----
     supabase.table("tt_generated").delete().neq("id", 0).execute()
+        # ---- Identify practical lab periods selected by solver ----
 
-        # ---- Build timetable rows with solver-selected rooms ----
+    practical_room_for_slot = {}
+
+    for key, pair_var in practical_pair_vars.items():
+
+        if solver.Value(pair_var) != 1:
+            continue
+
+        c, s, di, pi = key
+
+        subject_config = subject_by_name.get(s, {})
+        lab_type = subject_config.get("lab_type")
+
+        practical_room_for_slot[
+            (c, s, di, pi)
+        ] = lab_type
+
+        practical_room_for_slot[
+            (c, s, di, pi + 1)
+        ] = lab_type
+
+            # ---- Build timetable rows with practical lab assignments ----
     rows_to_insert = []
 
     for d in demand:
-
         c = d["class"]
         s = d["subject"]
         tid = d["teacher_id"]
 
-        eligible_rooms = subject_rooms.get(s, [])
-
         for di in range(len(days)):
             for pi in range(len(period_nos)):
+
+                if solver.Value(x[(c, s, di, pi)]) != 1:
+                    continue
+
+                room_name = practical_room_for_slot.get(
+                    (c, s, di, pi)
+                )
+
+                rows_to_insert.append({
+                    "class_name": c,
+                    "day_of_week": days[di],
+                    "period_no": period_nos[pi],
+                    "subject_name": s,
+                    "teacher_id": tid,
+                    "room": room_name,
+                })
 
                 if solver.Value(x[(c, s, di, pi)]) != 1:
                     continue
