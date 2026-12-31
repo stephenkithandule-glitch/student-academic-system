@@ -3085,6 +3085,15 @@ def tt_generate_timetable(max_seconds=300):
                 for pi in range(len(period_nos)):
                     if not ((di == mon_idx and pi == p1_idx) or (di == fri_idx and pi == p1_idx)):
                         model.Add(x[(c, "Assembly", di, pi)] == 0)
+                        # DEBUG: Check Assembly weekly demand
+                        for d in demand:
+                            if d["subject"] == "Assembly":
+                                print(
+                                    "ASSEMBLY CHECK:",
+                                    d["class"],
+                                    "PPW:",
+                                    d["ppw"]
+                                )
 
         # =====================================================
     # CONSTRAINT 5: MANDATORY PRACTICAL DOUBLE LESSONS
