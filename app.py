@@ -3070,6 +3070,21 @@ def tt_generate_timetable(max_seconds=300):
         model.Add(
             sum(variable_map.values()) <= daily_limit
         )
+        # DEBUG: Check Assembly weekly demand
+        assembly_debug = []
+        
+        for d in demand:
+            if d["subject"] == "Assembly":
+                assembly_debug.append(
+                    f"{d['class']} | Assembly PPW: {d['ppw']}"
+                )
+        
+        if assembly_debug:
+            st.warning(
+                "ASSEMBLY DEBUG:\n" + "\n".join(assembly_debug)
+            )
+        else:
+            st.info("ASSEMBLY DEBUG: No Assembly demand found.")
 
         # Constraint 4: Assembly — Mon P1 AND Fri P1 for all classes
     mon_idx = 0
