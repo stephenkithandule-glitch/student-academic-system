@@ -3143,13 +3143,13 @@ def tt_generate_timetable(max_seconds=300):
     practical_room_usage = {}
     practical_room_capacity = {}
 
-    for d in demand:
-        continue
+for d in demand:
+    continue
 
-        c = d["class"]
-        s = d["subject"]
+    c = d["class"]
+    s = d["subject"]
 
-        subject_config = subject_by_name.get(s, {})
+    subject_config = subject_by_name.get(s, {})
 
         requires_lab = subject_config.get("requires_lab", False)
         has_double = subject_config.get("has_double", False)
