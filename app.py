@@ -3176,7 +3176,7 @@ def tt_generate_timetable(max_seconds=300):
             None
         )
 
-                if not lab_room:
+        if not lab_room:
             return {
                 "success": False,
                 "message": (
