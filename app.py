@@ -3155,7 +3155,7 @@ def tt_generate_timetable(max_seconds=300):
     practical_room_capacity = {}
 
 
-    for d in (demand if False else []):
+    for d in demand:
         c = d["class"]
         s = d["subject"]
 
