@@ -3344,7 +3344,7 @@ def tt_generate_timetable(max_seconds=300):
             (c, s, di, pi + 1)
         ] = lab_type
 
-            # ---- Build timetable rows with practical lab assignments ----
+                # ---- Build timetable rows with practical lab assignments ----
     rows_to_insert = []
 
     for d in demand:
@@ -3361,36 +3361,6 @@ def tt_generate_timetable(max_seconds=300):
                 room_name = practical_room_for_slot.get(
                     (c, s, di, pi)
                 )
-
-                rows_to_insert.append({
-                    "class_name": c,
-                    "day_of_week": days[di],
-                    "period_no": period_nos[pi],
-                    "subject_name": s,
-                    "teacher_id": tid,
-                    "room": room_name,
-                })
-
-                if solver.Value(x[(c, s, di, pi)]) != 1:
-                    continue
-
-                room_name = None
-
-                # Retrieve the room selected by the solver
-                for room in eligible_rooms:
-
-                    room_key = (
-                        c,
-                        s,
-                        di,
-                        pi,
-                        room["id"]
-                    )
-
-                    if solver.Value(room_x[room_key]) == 1:
-
-                        room_name = room["room_name"]
-                        break
 
                 rows_to_insert.append({
                     "class_name": c,
