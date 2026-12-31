@@ -2732,7 +2732,7 @@ def tt_get_all_subjects():
 
 def tt_create_class(class_name):
     """Create a new class and auto-add rows for every existing subject."""
-    class_name = class_name.strip().upper()
+    class_name = class_name.strip().title()
     if not class_name:
         return False
 
