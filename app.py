@@ -3289,7 +3289,7 @@ def tt_generate_timetable(max_seconds=300):
     status = solver.Solve(model)
     status_name = solver.StatusName(status)
 
-        if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         failure_message = (
             f"Solver could not find a solution. "
             f"Status: {status_name}. "
