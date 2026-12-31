@@ -3146,16 +3146,17 @@ def tt_generate_timetable(max_seconds=300):
     else:
         st.error("PRACTICAL DEBUG: No practical requirements detected.")
                                
-        # =====================================================
-    # CONSTRAINT 5: MANDATORY PRACTICAL DOUBLE LESSONS
+        
+    # =====================================================
+    # CONSTRAINT 5: DYNAMIC PRACTICAL ROOM ALLOCATION
     # =====================================================
 
     practical_pair_vars = {}
     practical_room_usage = {}
     practical_room_capacity = {}
 
-
     for d in demand:
+
         c = d["class"]
         s = d["subject"]
 
@@ -3167,7 +3168,19 @@ def tt_generate_timetable(max_seconds=300):
         if not requires_lab or not has_double:
             continue
 
-        lab_type = subject_config.get("lab_type")
+        # Find ALL rooms mapped to this subject
+        eligible_rooms = subject_rooms.get(s, [])
+
+        if not eligible_rooms:
+            return {
+                "success": False,
+                "message": (
+                    f"No registered special room is mapped "
+                    f"to practical subject '{s}'. "
+                    f"Please check tt_rooms.mapped_subjects."
+                ),
+                "stats": {}
+            }
 
         try:
             double_count = int(
@@ -3179,100 +3192,122 @@ def tt_generate_timetable(max_seconds=300):
         if double_count < 1:
             continue
 
-        # Find the configured physical room
-        lab_room = next(
-            (
-                room for room in configured_rooms
-                if room.get("room_name") == lab_type
-            ),
-            None
-        )
+        # Store each room's capacity
+        for room in eligible_rooms:
 
-        if not lab_room:
-            return {
-                "success": False,
-                "message": (
-                    f"Required lab '{lab_type}' for {s} "
-                    f"is not registered in tt_rooms."
-                ),
-                "stats": {}
-            }
+            room_id = room["id"]
 
-        try:
-            lab_capacity = int(lab_room.get("capacity") or 1)
-        except (TypeError, ValueError):
-            lab_capacity = 1
+            try:
+                capacity = int(room.get("capacity") or 1)
+            except (TypeError, ValueError):
+                capacity = 1
 
+            if capacity < 1:
+                return {
+                    "success": False,
+                    "message": (
+                        f"Room {room.get('room_name')} "
+                        "has an invalid capacity."
+                    ),
+                    "stats": {}
+                }
 
-        lab_capacity = max(1, lab_capacity)
-
-        practical_room_capacity[lab_room["id"]] = lab_capacity
+            practical_room_capacity[room_id] = capacity
 
         pair_options = []
+        pair_slot_choices = {}
 
+        # Create practical double-session room choices
         for di in range(len(days)):
+
             for pi in range(len(period_nos) - 1):
 
-                # Only consecutive period numbers can form a double
                 if period_nos[pi + 1] != period_nos[pi] + 1:
                     continue
-
-                pair_var = model.NewBoolVar(
-                    f"practical_{c}_{s}_{di}_{pi}"
-                )
 
                 first_key = (c, s, di, pi)
                 second_key = (c, s, di, pi + 1)
 
-                model.Add(pair_var <= x[first_key])
-                model.Add(pair_var <= x[second_key])
+                if first_key not in x or second_key not in x:
+                    continue
 
-                pair_options.append(pair_var)
+                for room in eligible_rooms:
 
-                practical_pair_vars[
-                    (c, s, di, pi)
-                ] = pair_var
+                    room_id = room["id"]
 
-                # Reserve the lab for both periods
-                practical_room_usage.setdefault(
-                    (lab_room["id"], di, pi), []
-                ).append(pair_var)
+                    pair_var = model.NewBoolVar(
+                        f"practical_{c}_{s}_{di}_{pi}_{room_id}"
+                    )
 
-                practical_room_usage.setdefault(
-                    (lab_room["id"], di, pi + 1), []
-                ).append(pair_var)
+                    model.Add(pair_var <= x[first_key])
+                    model.Add(pair_var <= x[second_key])
 
-        # Exactly the configured number of practical doubles
+                    pair_key = (c, s, di, pi, room_id)
+
+                    practical_pair_vars[pair_key] = pair_var
+
+                    pair_options.append(pair_var)
+
+                    pair_slot_choices.setdefault(
+                        (c, s, di, pi), []
+                    ).append(pair_var)
+
+                    # Reserve this room in BOTH periods
+                    practical_room_usage.setdefault(
+                        (room_id, di, pi), []
+                    ).append(pair_var)
+
+                    practical_room_usage.setdefault(
+                        (room_id, di, pi + 1), []
+                    ).append(pair_var)
+
+        # One room per practical double session
+        for slot_key, choices in pair_slot_choices.items():
+
+            model.Add(sum(choices) <= 1)
+
+        # Exactly the required number of practical doubles
         model.Add(
             sum(pair_options) == double_count
         )
 
-        # Prevent overlapping double sessions
+        # Prevent overlapping practical double sessions
         for di in range(len(days)):
+
             for pi in range(len(period_nos)):
 
                 overlapping_pairs = []
 
-                if (c, s, di, pi) in practical_pair_vars:
-                    overlapping_pairs.append(
-                        practical_pair_vars[(c, s, di, pi)]
-                    )
+                for room in eligible_rooms:
 
-                if pi > 0 and (
-                    c, s, di, pi - 1
-                ) in practical_pair_vars:
-                    overlapping_pairs.append(
-                        practical_pair_vars[(c, s, di, pi - 1)]
-                    )
+                    room_id = room["id"]
+
+                    current_key = (c, s, di, pi, room_id)
+
+                    if current_key in practical_pair_vars:
+                        overlapping_pairs.append(
+                            practical_pair_vars[current_key]
+                        )
+
+                    if pi > 0:
+
+                        previous_key = (
+                            c, s, di, pi - 1, room_id
+                        )
+
+                        if previous_key in practical_pair_vars:
+                            overlapping_pairs.append(
+                                practical_pair_vars[previous_key]
+                            )
 
                 if overlapping_pairs:
                     model.Add(
                         sum(overlapping_pairs) <= 1
                     )
 
-        # =====================================================
-    # PRACTICAL LAB OCCUPANCY
-    # Respect configured room capacity
+    # =====================================================
+    # PRACTICAL ROOM OCCUPANCY
+    # Enforce each room's actual capacity
     # =====================================================
 
     for occupancy_key, vars_list in practical_room_usage.items():
@@ -3280,13 +3315,13 @@ def tt_generate_timetable(max_seconds=300):
         room_id = occupancy_key[0]
 
         room_capacity = practical_room_capacity.get(
-            room_id,
-            1
+            room_id, 1
         )
 
         model.Add(
             sum(vars_list) <= room_capacity
         )
+
             # Constraint 6: No Free Study on Mon P1 or Fri P1 (only if Free Study exists)
     for c in all_classes:
         if (c, "Free Study", mon_idx, p1_idx) in x:
@@ -3445,8 +3480,8 @@ def tt_build_grid(rows, teacher_map):
         # Use label like "Morning Break" and start/end time
         label = b.get("break_label") or "Break"
         t = f"{b.get('start_time','')} – {b.get('end_time','')}".strip(" –")
-        # Determine which period comes BEFORE this break
-        # We figure this out by comparing times
+        # Determih period comes BEFORE this break
+        # We figure this ne whicout by comparing times
         prev_period = None
         for p in periods:
             if p.get("end_time") == b.get("start_time"):
