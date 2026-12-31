@@ -3141,6 +3141,7 @@ def tt_generate_timetable(max_seconds=300):
 
     practical_pair_vars = {}
     practical_room_usage = {}
+    practical_room_capacity = {}
 
     for d in demand:
         c = d["class"]
@@ -3175,7 +3176,7 @@ def tt_generate_timetable(max_seconds=300):
             None
         )
 
-        if not lab_room:
+                if not lab_room:
             return {
                 "success": False,
                 "message": (
@@ -3184,6 +3185,15 @@ def tt_generate_timetable(max_seconds=300):
                 ),
                 "stats": {}
             }
+
+        try:
+            lab_capacity = int(lab_room.get("capacity") or 1)
+        except (TypeError, ValueError):
+            lab_capacity = 1
+
+        lab_capacity = max(1, lab_capacity)
+
+        practical_room_capacity[lab_room["id"]] = lab_capacity
 
         pair_options = []
 
@@ -3247,17 +3257,23 @@ def tt_generate_timetable(max_seconds=300):
                         sum(overlapping_pairs) <= 1
                     )
 
-    # =====================================================
+        # =====================================================
     # PRACTICAL LAB OCCUPANCY
-    # One class per physical lab per period
+    # Respect configured room capacity
     # =====================================================
 
     for occupancy_key, vars_list in practical_room_usage.items():
-        if len(vars_list) > 1:
-            model.Add(
-                sum(vars_list) <= 1
-            )
 
+        room_id = occupancy_key[0]
+
+        room_capacity = practical_room_capacity.get(
+            room_id,
+            1
+        )
+
+        model.Add(
+            sum(vars_list) <= room_capacity
+        )
             # Constraint 6: No Free Study on Mon P1 or Fri P1 (only if Free Study exists)
     for c in all_classes:
         if (c, "Free Study", mon_idx, p1_idx) in x:
