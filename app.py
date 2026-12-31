@@ -3359,27 +3359,50 @@ def tt_generate_timetable(max_seconds=300):
     supabase.table("tt_generated").delete().neq("id", 0).execute()
         # ---- Identify practical lab periods selected by solver ----
 
-       # ---- Assign rooms to all timetable lessons ----
+       
+    # =====================================================
+    # IDENTIFY ROOMS SELECTED BY THE SOLVER
+    # =====================================================
+
     practical_room_for_slot = {}
 
-    # First: reserve the required lab for selected double sessions
+    # Build room ID -> room name lookup
+    room_name_by_id = {
+        room["id"]: room["room_name"]
+        for room in configured_rooms
+        if room.get("id") is not None
+    }
+
+    # Read the room selected for each practical double
     for key, pair_var in practical_pair_vars.items():
 
         if solver.Value(pair_var) != 1:
             continue
 
-        c, s, di, pi = key
+        c, s, di, pi, room_id = key
 
-        subject_config = subject_by_name.get(s, {})
-        lab_type = subject_config.get("lab_type")
+        selected_room_name = room_name_by_id.get(room_id)
 
+        if not selected_room_name:
+            return {
+                "success": False,
+                "message": (
+                    f"Selected practical room ID {room_id} "
+                    "could not be found."
+                ),
+                "stats": {}
+            }
+
+        # First period
         practical_room_for_slot[
             (c, s, di, pi)
-        ] = lab_type
+        ] = selected_room_name
 
+        # Second period
         practical_room_for_slot[
             (c, s, di, pi + 1)
-        ] = lab_type
+        ] = selected_room_name
+
 
     # ---- Build timetable rows ----
     rows_to_insert = []
