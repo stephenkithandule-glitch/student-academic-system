@@ -3284,8 +3284,8 @@ def tt_generate_timetable(max_seconds=300):
             1
         )
 
-        model.Add(
-            sum(vars_list) <= room_capacity
+                model.Add(
+            sum(vars_list) <= 1000
         )
             # Constraint 6: No Free Study on Mon P1 or Fri P1 (only if Free Study exists)
     for c in all_classes:
