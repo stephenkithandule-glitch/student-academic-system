@@ -3109,6 +3109,28 @@ def tt_generate_timetable(max_seconds=300):
                                     "PPW:",
                                     d["ppw"]
                                 )
+                                # DEBUG: Show configured practical requirements
+                                practical_debug = []
+                                
+                                for d in demand:
+                                    s = d["subject"]
+                                    c = d["class"]
+                                
+                                    config = subject_by_name.get(s, {})
+                                
+                                    if config.get("requires_lab") and config.get("has_double"):
+                                        practical_debug.append(
+                                            f"{c} | {s} | PPW={d['ppw']} | "
+                                            f"Doubles={config.get('double_count')} | "
+                                            f"Lab={config.get('lab_type')}"
+                                        )
+                                
+                                if practical_debug:
+                                    st.warning(
+                                        "PRACTICAL DEBUG:\n" + "\n".join(practical_debug)
+                                    )
+                                else:
+                                    st.info("PRACTICAL DEBUG: No practical requirements detected.")
 
         # =====================================================
     # CONSTRAINT 5: MANDATORY PRACTICAL DOUBLE LESSONS
