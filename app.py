@@ -2880,15 +2880,88 @@ def tt_generate_timetable(max_seconds=300):
     teacher_by_id = {t["id"]: t for t in teachers}
     subject_by_name = {s["subject_name"]: s for s in subjects}
 
-    # Build a demand list: (class, subject, teacher_id, periods_per_week)
+        # Build and validate timetable allocations
     demand = []
+    allocation_errors = []
+    seen_allocations = set()
+
     for a in assignments:
+        class_name = str(a.get("class_name") or "").strip()
+        subject_name = str(a.get("subject_name") or "").strip()
+        teacher_id = a.get("teacher_id")
+
+        try:
+            ppw = int(a.get("periods_per_week") or 0)
+        except (TypeError, ValueError):
+            ppw = 0
+
+        allocation_key = (
+            class_name.casefold(),
+            subject_name.casefold()
+        )
+
+        if not class_name:
+            allocation_errors.append(
+                "An allocation has no class name."
+            )
+            continue
+
+        if not subject_name:
+            allocation_errors.append(
+                f"{class_name}: an allocation has no subject name."
+            )
+            continue
+
+        if allocation_key in seen_allocations:
+            allocation_errors.append(
+                f"{class_name} - {subject_name}: duplicate allocation."
+            )
+            continue
+
+        seen_allocations.add(allocation_key)
+
+        if subject_name not in subject_by_name:
+            allocation_errors.append(
+                f"{class_name} - {subject_name}: subject does not exist "
+                "in the subject register."
+            )
+            continue
+
+        if teacher_id is None or teacher_id not in teacher_by_id:
+            allocation_errors.append(
+                f"{class_name} - {subject_name}: teacher is missing "
+                "or does not exist in the teacher register."
+            )
+            continue
+
+        if ppw <= 0:
+            allocation_errors.append(
+                f"{class_name} - {subject_name}: weekly periods "
+                "must be greater than zero."
+            )
+            continue
+
         demand.append({
-            "class": a["class_name"],
-            "subject": a["subject_name"],
-            "teacher_id": a["teacher_id"],
-            "ppw": int(a["periods_per_week"] or 0),
+            "class": class_name,
+            "subject": subject_name,
+            "teacher_id": teacher_id,
+            "ppw": ppw,
         })
+
+    if allocation_errors:
+        return {
+            "success": False,
+            "message": (
+                "Timetable generation stopped. Correct the following "
+                "allocation problems first:\\n"
+                + "\\n".join(
+                    f"- {error}" for error in allocation_errors
+                )
+            ),
+            "stats": {
+                "allocation_errors": len(allocation_errors)
+            },
+        }
             # ---- Read configured rooms ----
     room_result = (
         supabase.table("tt_rooms")
