@@ -2199,6 +2199,19 @@ def load_school_settings():
             st.session_state.academic_year = s["academic_year"]
         if s.get("current_term"):
             st.session_state.current_term = s["current_term"]
+                    # Restore configured teaching days
+        saved_days = s.get("teaching_days")
+
+        if isinstance(saved_days, list) and saved_days:
+            st.session_state.teaching_days = saved_days
+        else:
+            st.session_state.teaching_days = [
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday"
+            ]
         if s.get("class_teacher_name"):
             st.session_state.class_teacher_name = s["class_teacher_name"]
         if s.get("principal_name"):
@@ -2243,6 +2256,7 @@ def save_school_settings():
         "school_email": st.session_state.get("school_email", ""),
         "academic_year": st.session_state.get("academic_year", ""),
         "current_term": st.session_state.get("current_term", ""),
+        "teaching_days": st.session_state.get("teaching_days", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]),
         "class_teacher_name": st.session_state.get("class_teacher_name", ""),
         "principal_name": st.session_state.get("principal_name", ""),
         "principal_comment": st.session_state.get("principal_comment", ""),
@@ -17187,6 +17201,7 @@ elif page == "Settings":
                     st.session_state.school_motto = motto.strip()
                     st.session_state.academic_year = academic_year.strip() or "2026"
                     st.session_state.current_term = current_term
+                    st.session_state.teaching_days = teaching_days
                     st.session_state.class_teacher_name = teacher_name.strip() or "Class Teacher"
                     st.session_state.principal_name = principal_name.strip() or "Principal / Head Teacher"
                     st.session_state.principal_comment = principal_comment.strip()
