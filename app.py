@@ -2787,19 +2787,39 @@ def tt_get_teachers():
         return []
 
 
-def tt_create_or_update_teacher(full_name, subjects_taught, max_periods_per_day=6):
+def tt_create_or_update_teacher(
+    full_name,
+    subjects_taught,
+    max_periods_per_day=6,
+    max_periods_per_week=30
+):
     """Create a teacher, or update if the name already exists."""
-    existing = supabase.table("tt_teachers").select("id").eq("full_name", full_name.strip()).execute()
+    existing = (
+        supabase.table("tt_teachers")
+        .select("id")
+        .eq("full_name", full_name.strip())
+        .execute()
+    )
+
     payload = {
         "full_name": full_name.strip(),
         "subjects_taught": subjects_taught.strip(),
         "max_periods_per_day": int(max_periods_per_day),
+        "max_periods_per_week": int(max_periods_per_week),
     }
+
     if existing.data:
-        supabase.table("tt_teachers").update(payload).eq("id", existing.data[0]["id"]).execute()
+        supabase.table("tt_teachers").update(
+            payload
+        ).eq("id", existing.data[0]["id"]).execute()
+
         return existing.data[0]["id"]
+
     else:
-        result = supabase.table("tt_teachers").insert(payload).execute()
+        result = supabase.table("tt_teachers").insert(
+            payload
+        ).execute()
+
         return result.data[0]["id"] if result.data else None
 
 
