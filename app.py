@@ -17458,45 +17458,117 @@ For **every term**, the app expects 3 types of columns:
 
             setup_tab1, setup_tab2, setup_tab3, setup_tab4, setup_tab5 = st.tabs(["👨‍🏫 Teachers", "📚 Assignments", "🕐 Periods", "📖 Subjects", "🏫 Classes"])
 
-            # ---------- TAB A: Teachers ----------
+                        # ---------- TAB A: Teachers ----------
             with setup_tab1:
                 st.markdown("### Teachers")
                 teachers = tt_get_teachers()
+
                 if teachers:
                     df_t = pd.DataFrame(teachers)
-                    df_t = df_t[["full_name", "subjects_taught", "max_periods_per_day"]]
-                    df_t.columns = ["Full Name", "Subjects Taught", "Max Periods/Day"]
-                    st.dataframe(df_t, use_container_width=True, hide_index=True)
+                    df_t = df_t[
+                        [
+                            "full_name",
+                            "subjects_taught",
+                            "max_periods_per_day",
+                            "max_periods_per_week"
+                        ]
+                    ]
+                    df_t.columns = [
+                        "Full Name",
+                        "Subjects Taught",
+                        "Max Periods/Day",
+                        "Max Periods/Week"
+                    ]
+                    st.dataframe(
+                        df_t,
+                        use_container_width=True,
+                        hide_index=True
+                    )
                 else:
                     st.info("No teachers added yet. Add the first one below.")
 
                 st.divider()
                 st.markdown("### ➕ Add / Update Teacher")
-                t1, t2, t3 = st.columns([2, 2, 1])
-                with t1:
-                    new_teacher_name = st.text_input("Teacher full name", placeholder="e.g. Mr. Peter Kamau", key="tt_new_teacher_name")
-                with t2:
-                    new_teacher_subjects = st.text_input("Subjects taught", placeholder="e.g. Maths, Physics", key="tt_new_teacher_subjects")
-                with t3:
-                    new_teacher_max = st.number_input("Max periods/day", min_value=1, max_value=10, value=6, step=1, key="tt_new_teacher_max")
 
-                if st.button("➕ Save Teacher", type="primary", use_container_width=True, key="tt_save_teacher"):
+                t1, t2, t3, t4 = st.columns([2, 2, 1, 1])
+
+                with t1:
+                    new_teacher_name = st.text_input(
+                        "Teacher full name",
+                        placeholder="e.g. Mr. Peter Kamau",
+                        key="tt_new_teacher_name"
+                    )
+
+                with t2:
+                    new_teacher_subjects = st.text_input(
+                        "Subjects taught",
+                        placeholder="e.g. Maths, Physics",
+                        key="tt_new_teacher_subjects"
+                    )
+
+                with t3:
+                    new_teacher_max = st.number_input(
+                        "Max periods/day",
+                        min_value=1,
+                        value=6,
+                        step=1,
+                        key="tt_new_teacher_max"
+                    )
+
+                with t4:
+                    new_teacher_weekly_max = st.number_input(
+                        "Max periods/week",
+                        min_value=1,
+                        value=30,
+                        step=1,
+                        key="tt_new_teacher_weekly_max"
+                    )
+
+                if st.button(
+                    "➕ Save Teacher",
+                    type="primary",
+                    use_container_width=True,
+                    key="tt_save_teacher"
+                ):
                     if not new_teacher_name.strip():
                         st.error("Enter the teacher's name.")
                     else:
                         try:
-                            tt_create_or_update_teacher(new_teacher_name.strip(), new_teacher_subjects.strip(), new_teacher_max)
-                            st.success(f"Teacher '{new_teacher_name.strip()}' saved.")
+                            tt_create_or_update_teacher(
+                                new_teacher_name.strip(),
+                                new_teacher_subjects.strip(),
+                                new_teacher_max,
+                                new_teacher_weekly_max
+                            )
+                            st.success(
+                                f"Teacher '{new_teacher_name.strip()}' saved."
+                            )
                             st.rerun()
                         except Exception as e:
                             st.error(f"Error: {e}")
 
                 if teachers:
                     with st.expander("🗑️ Delete a teacher"):
-                        del_opts = {f"{t['full_name']} ({t.get('subjects_taught','')})": t["id"] for t in teachers}
-                        del_label = st.selectbox("Select teacher to delete", list(del_opts.keys()), key="tt_del_teacher_select")
-                        confirm_del = st.checkbox("I understand this will remove the teacher.", key="tt_del_teacher_confirm")
-                        if st.button("Delete Teacher", type="secondary", disabled=not confirm_del, key="tt_del_teacher_btn"):
+                        del_opts = {
+                            f"{t['full_name']} ({t.get('subjects_taught','')})": t["id"]
+                            for t in teachers
+                        }
+                        del_label = st.selectbox(
+                            "Select teacher to delete",
+                            list(del_opts.keys()),
+                            key="tt_del_teacher_select"
+                        )
+                        confirm_del = st.checkbox(
+                            "I understand this will remove the teacher.",
+                            key="tt_del_teacher_confirm"
+                        )
+
+                        if st.button(
+                            "Delete Teacher",
+                            type="secondary",
+                            disabled=not confirm_del,
+                            key="tt_del_teacher_btn"
+                        ):
                             try:
                                 tt_delete_teacher(del_opts[del_label])
                                 st.success("Deleted.")
