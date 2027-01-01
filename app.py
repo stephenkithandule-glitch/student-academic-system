@@ -3040,6 +3040,75 @@ def tt_generate_timetable(max_seconds=300):
                 "qualification_errors": len(qualification_errors)
             },
         }
+            # =====================================================
+    # PRE-VALIDATION: TEACHER WEEKLY WORKLOAD
+    # =====================================================
+
+    weekly_overload_errors = []
+    teacher_weekly_loads = {}
+
+    # Calculate each teacher's total assigned weekly periods.
+    for item in demand:
+        tid = item["teacher_id"]
+
+        if tid is None:
+            continue
+
+        teacher_weekly_loads[tid] = (
+            teacher_weekly_loads.get(tid, 0) + item["ppw"]
+        )
+
+    # Compare assigned workload with configured weekly maximum.
+    for tid, assigned_load in teacher_weekly_loads.items():
+
+        teacher = teacher_by_id.get(tid)
+
+        if not teacher:
+            continue
+
+        try:
+            weekly_limit = int(
+                teacher.get("max_periods_per_week") or 30
+            )
+        except (TypeError, ValueError):
+            weekly_overload_errors.append(
+                f'{teacher.get("full_name", "Unknown teacher")}: '
+                "invalid weekly workload limit."
+            )
+            continue
+
+        if weekly_limit < 1:
+            weekly_overload_errors.append(
+                f'{teacher.get("full_name", "Unknown teacher")}: '
+                "weekly workload limit must be greater than zero."
+            )
+            continue
+
+        if assigned_load > weekly_limit:
+            weekly_overload_errors.append(
+                f'{teacher.get("full_name", "Unknown teacher")}: '
+                f'{assigned_load} assigned periods, '
+                f'but maximum is {weekly_limit}. '
+                f'Overloaded by {assigned_load - weekly_limit}.'
+            )
+
+    if weekly_overload_errors:
+        return {
+            "success": False,
+            "message": (
+                "Timetable generation stopped because some teachers "
+                "are overloaded:\n"
+                + "\n".join(
+                    f"- {error}"
+                    for error in weekly_overload_errors
+                )
+            ),
+            "stats": {
+                "weekly_overload_errors": len(
+                    weekly_overload_errors
+                )
+            },
+        }
             # ---- Read configured rooms ----
     room_result = (
         supabase.table("tt_rooms")
