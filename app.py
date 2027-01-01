@@ -2974,6 +2974,50 @@ def tt_generate_timetable(max_seconds=300):
                 "allocation_errors": len(allocation_errors)
             },
         }
+            # Validate teacher subject qualifications
+    qualification_errors = []
+
+    for item in demand:
+        subject_name = item["subject"]
+        teacher = teacher_by_id.get(item["teacher_id"])
+
+        if subject_name.casefold() in {
+            "free study",
+            "assembly"
+        }:
+            continue
+
+        subjects_raw = str(
+            teacher.get("subjects_taught") or ""
+        ).strip()
+
+        qualified_subjects = {
+            subject.strip().casefold()
+            for subject in subjects_raw.split(",")
+            if subject.strip()
+        }
+
+        if subject_name.casefold() not in qualified_subjects:
+            qualification_errors.append(
+                f'{item["class"]} - {subject_name}: '
+                f'{teacher.get("full_name", "Unknown teacher")} '
+                f'is not registered as qualified for this subject.'
+            )
+
+    if qualification_errors:
+        return {
+            "success": False,
+            "message": (
+                "Timetable generation stopped because of "
+                "teacher qualification mismatches:\n"
+                + "\n".join(
+                    f"- {error}" for error in qualification_errors
+                )
+            ),
+            "stats": {
+                "qualification_errors": len(qualification_errors)
+            },
+        }
             # ---- Read configured rooms ----
     room_result = (
         supabase.table("tt_rooms")
