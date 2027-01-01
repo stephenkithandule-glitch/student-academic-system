@@ -3394,29 +3394,64 @@ def tt_generate_timetable(max_seconds=300):
     else:
         st.info("ASSEMBLY DEBUG: No Assembly demand found.")
 
-        # Constraint 4: Assembly — Mon P1 AND Fri P1 for all classes
-    mon_idx = 0
-    fri_idx = 4
-    p1_idx = period_nos.index(min(period_nos))
-    for d in demand:
-        if d["subject"] == "Assembly":
+            # =====================================================
+    # CONSTRAINT 4: DYNAMIC SCHOOL-WIDE ASSEMBLY
+    # =====================================================
+
+    assembly_demands = [
+        d for d in demand
+        if d["subject"].strip().casefold() == "assembly"
+    ]
+
+    if assembly_demands:
+
+        # Assembly requires at least two configured teaching days.
+        if len(days) < 2:
+            return {
+                "success": False,
+                "message": (
+                    "Assembly requires at least two configured "
+                    "teaching days."
+                ),
+                "stats": {}
+            }
+
+        # Identify the first teaching period.
+        first_period_idx = 0
+
+        # Create one shared decision variable per teaching day.
+        assembly_day_vars = {}
+
+        for di in range(len(days)):
+            assembly_day_vars[di] = model.NewBoolVar(
+                f"assembly_day_{di}"
+            )
+
+        # Exactly two different days must be selected.
+        model.Add(
+            sum(assembly_day_vars.values()) == 2
+        )
+
+        # Every class with Assembly follows the same selected days.
+        for d in assembly_demands:
+
             c = d["class"]
-            model.Add(x[(c, "Assembly", mon_idx, p1_idx)] == 1)
-            model.Add(x[(c, "Assembly", fri_idx, p1_idx)] == 1)
-            # Assembly cannot be anywhere else
+            s = d["subject"]
+
             for di in range(len(days)):
+
+                model.Add(
+                    x[(c, s, di, first_period_idx)]
+                    == assembly_day_vars[di]
+                )
+
+                # Assembly cannot occupy any other period.
                 for pi in range(len(period_nos)):
-                    if not ((di == mon_idx and pi == p1_idx) or (di == fri_idx and pi == p1_idx)):
-                        model.Add(x[(c, "Assembly", di, pi)] == 0)
-                        # DEBUG: Check Assembly weekly demand
-                        for d in demand:
-                            if d["subject"] == "Assembly":
-                                print(
-                                    "ASSEMBLY CHECK:",
-                                    d["class"],
-                                    "PPW:",
-                                    d["ppw"]
-                                )
+
+                    if pi != first_period_idx:
+                        model.Add(
+                            x[(c, s, di, pi)] == 0
+                        )
     # DEBUG: Show configured practical requirements
     practical_debug = []
     
