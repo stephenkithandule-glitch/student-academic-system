@@ -2927,7 +2927,7 @@ def tt_generate_timetable(max_seconds=300):
             )
             continue
 
-                unassigned_allowed = subject_name.casefold() in {
+        unassigned_allowed = subject_name.casefold() in {
             "free study",
             "assembly"
         }
