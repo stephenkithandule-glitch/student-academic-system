@@ -3219,6 +3219,69 @@ def tt_generate_timetable(max_seconds=300):
         model.Add(
             sum(variable_map.values()) <= daily_limit
         )
+            # =====================================================
+    # CONSTRAINT 3C: MAXIMUM TEACHING PERIODS PER WEEK
+    # =====================================================
+
+    teacher_weekly_usage = {}
+
+    # Collect all scheduled lessons for each teacher
+    # across every teaching day and period.
+    for d in demand:
+        tid = d["teacher_id"]
+
+        if tid is None:
+            continue
+
+        for di in range(len(days)):
+            for pi in range(len(period_nos)):
+                variable_key = (
+                    d["class"],
+                    d["subject"],
+                    di,
+                    pi
+                )
+
+                teacher_weekly_usage.setdefault(
+                    tid,
+                    []
+                ).append(x[variable_key])
+
+    # Enforce each teacher's configured weekly maximum.
+    for tid, variable_list in teacher_weekly_usage.items():
+
+        teacher = teacher_by_id.get(tid)
+
+        if not teacher:
+            continue
+
+        try:
+            weekly_limit = int(
+                teacher.get("max_periods_per_week") or 30
+            )
+        except (TypeError, ValueError):
+            return {
+                "success": False,
+                "message": (
+                    f"Invalid maximum weekly teaching load "
+                    f"configured for teacher ID {tid}."
+                ),
+                "stats": {}
+            }
+
+        if weekly_limit < 1:
+            return {
+                "success": False,
+                "message": (
+                    f"Teacher {teacher.get('full_name')} "
+                    "has an invalid weekly teaching limit."
+                ),
+                "stats": {}
+            }
+
+        model.Add(
+            sum(variable_list) <= weekly_limit
+        )
             # DEBUG: Check Assembly weekly demand
     assembly_debug = []
 
