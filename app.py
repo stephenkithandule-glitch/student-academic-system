@@ -1102,7 +1102,7 @@ def process_master_teacher_upload(uploaded_file):
         }:
             assigned_class = None
 
-        # -----------------------------------------------------
+                # -----------------------------------------------------
         # 9A. UPDATE OR CREATE TEACHER PROFILE
         # -----------------------------------------------------
         try:
@@ -1112,10 +1112,11 @@ def process_master_teacher_upload(uploaded_file):
                 profile = profiles_by_code[teacher_code]
                 teacher_tt_id = profile["id"]
 
+                # Update identity and qualifications only.
+                # Preserve configured daily and weekly limits.
                 supabase.table("tt_teachers").update({
                     "full_name": full_name,
-                    "subjects_taught": subjects_raw,
-                    "max_periods_per_day": 6
+                    "subjects_taught": subjects_raw
                 }).eq("id", teacher_tt_id).execute()
 
             else:
@@ -1124,7 +1125,8 @@ def process_master_teacher_upload(uploaded_file):
                     "teacher_code": teacher_code,
                     "full_name": full_name,
                     "subjects_taught": subjects_raw,
-                    "max_periods_per_day": 6
+                    "max_periods_per_day": 6,
+                    "max_periods_per_week": 30
                 }).execute()
 
                 if not new_profile.data:
