@@ -3949,46 +3949,80 @@ def tt_teacher_load_report():
         for a in assignments:
             if a.get("teacher_id") is None:
                 continue
+
             tid = a["teacher_id"]
+
             if tid not in loads:
-                loads[tid] = {"subjects": {}, "total": 0, "classes": 0}
+                loads[tid] = {
+                    "subjects": {},
+                    "total": 0,
+                    "classes": 0
+                }
+
             subj = a["subject_name"]
             ppw = int(a["periods_per_week"] or 0)
-            loads[tid]["subjects"][subj] = loads[tid]["subjects"].get(subj, 0) + ppw
+
+            loads[tid]["subjects"][subj] = (
+                loads[tid]["subjects"].get(subj, 0) + ppw
+            )
+
             loads[tid]["total"] += ppw
             loads[tid]["classes"] += 1
 
         rows = []
+
         for tid, load in loads.items():
             t = teacher_by_id.get(tid, {})
-            subject_summary = ", ".join(f"{s}({p})" for s, p in load["subjects"].items())
-            max_pw = (t.get("max_periods_per_day") or 6) * 5
-            status = "✅ OK" if load["total"] <= max_pw else "❌ OVERLOADED"
+
+            subject_summary = ", ".join(
+                f"{s}({p})"
+                for s, p in load["subjects"].items()
+            )
+
+            max_pw = int(t.get("max_periods_per_week") or 30)
+            remaining = max_pw - load["total"]
+
+            status = (
+                "✅ OK"
+                if remaining >= 0
+                else "❌ OVERLOADED"
+            )
+
             rows.append({
                 "Teacher": t.get("full_name", "?"),
                 "Subjects Taught": t.get("subjects_taught", ""),
                 "Classes": load["classes"],
                 "Periods/Week": load["total"],
                 "Max": max_pw,
+                "Remaining Capacity": remaining,
                 "Status": status,
                 "Breakdown": subject_summary,
             })
+
         rows.sort(key=lambda r: -r["Periods/Week"])
 
         assigned_ids = set(loads.keys())
+
         for t in teachers:
             if t["id"] not in assigned_ids:
+
+                max_pw = int(
+                    t.get("max_periods_per_week") or 30
+                )
+
                 rows.append({
                     "Teacher": t.get("full_name", "?"),
                     "Subjects Taught": t.get("subjects_taught", ""),
                     "Classes": 0,
                     "Periods/Week": 0,
-                    "Max": (t.get("max_periods_per_day") or 6) * 5,
+                    "Max": max_pw,
+                    "Remaining Capacity": max_pw,
                     "Status": "⚠️ UNASSIGNED",
                     "Breakdown": "",
                 })
 
         return rows
+
     except Exception as e:
         st.error(f"Error building load report: {e}")
         return []
