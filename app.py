@@ -2927,10 +2927,22 @@ def tt_generate_timetable(max_seconds=300):
             )
             continue
 
-        if teacher_id is None or teacher_id not in teacher_by_id:
+                unassigned_allowed = subject_name.casefold() in {
+            "free study",
+            "assembly"
+        }
+
+        if teacher_id is None:
+            if not unassigned_allowed:
+                allocation_errors.append(
+                    f"{class_name} - {subject_name}: teacher is missing."
+                )
+                continue
+
+        elif teacher_id not in teacher_by_id:
             allocation_errors.append(
-                f"{class_name} - {subject_name}: teacher is missing "
-                "or does not exist in the teacher register."
+                f"{class_name} - {subject_name}: teacher does not "
+                "exist in the teacher register."
             )
             continue
 
