@@ -3291,6 +3291,380 @@ def tt_preview_workload_balance():
             for item in valid_allocations
         )
     }
+    
+def tt_solve_workload_balance(max_seconds=30):
+
+    from ortools.sat.python import cp_model
+    import re
+    from collections import defaultdict
+
+    errors = []
+
+    # -----------------------------------------------------
+    # 1. LOAD TEACHERS
+    # -----------------------------------------------------
+    try:
+        teachers = (
+            supabase.table("tt_teachers")
+            .select("*")
+            .execute()
+            .data or []
+        )
+
+        allocations = (
+            supabase.table("tt_class_teacher")
+            .select("*")
+            .execute()
+            .data or []
+        )
+
+    except Exception as e:
+        return {
+            "success": False,
+            "errors": [f"Database loading error: {e}"],
+            "transfers": [],
+            "teacher_loads": []
+        }
+
+    # -----------------------------------------------------
+    # 2. PREPARE TEACHER QUALIFICATIONS AND LIMITS
+    # -----------------------------------------------------
+    teacher_by_id = {}
+
+    for teacher in teachers:
+
+        teacher_id = teacher.get("id")
+
+        if teacher_id is None:
+            continue
+
+        subjects_raw = teacher.get("subjects_taught") or ""
+
+        qualifications = {
+            subject.strip().casefold()
+            for subject in re.split(r"[,;]", str(subjects_raw))
+            if subject.strip()
+        }
+
+        try:
+            weekly_limit = int(
+                teacher.get("max_periods_per_week") or 30
+            )
+        except (TypeError, ValueError):
+            weekly_limit = 30
+
+        teacher_by_id[teacher_id] = {
+            "id": teacher_id,
+            "teacher_code": teacher.get("teacher_code") or "",
+            "full_name": teacher.get("full_name") or "",
+            "subjects": qualifications,
+            "weekly_limit": weekly_limit,
+            "assigned_class": str(
+                teacher.get("assigned_class") or ""
+            ).strip().casefold()
+        }
+
+    # -----------------------------------------------------
+    # 3. PREPARE VALID ALLOCATIONS
+    # -----------------------------------------------------
+    valid_allocations = []
+
+    for allocation in allocations:
+
+        subject = str(
+            allocation.get("subject_name") or ""
+        ).strip()
+
+        if not subject or subject.casefold() == "free":
+            continue
+
+        class_name = str(
+            allocation.get("class_name") or ""
+        ).strip()
+
+        try:
+            periods = int(
+                allocation.get("periods_per_week") or 0
+            )
+        except (TypeError, ValueError):
+            periods = 0
+
+        current_teacher_id = allocation.get("teacher_id")
+
+        if not class_name:
+            errors.append(
+                f"Allocation {allocation.get('id')} has no class."
+            )
+            continue
+
+        if periods <= 0:
+            errors.append(
+                f"{class_name} - {subject} has invalid periods."
+            )
+            continue
+
+        if current_teacher_id not in teacher_by_id:
+            errors.append(
+                f"{class_name} - {subject} has an invalid teacher."
+            )
+            continue
+
+        current_teacher = teacher_by_id[current_teacher_id]
+
+        if subject.casefold() not in current_teacher["subjects"]:
+            errors.append(
+                f"{current_teacher['full_name']} is not qualified "
+                f"for {class_name} - {subject}."
+            )
+            continue
+
+        candidates = [
+            teacher_id
+            for teacher_id, teacher in teacher_by_id.items()
+            if subject.casefold() in teacher["subjects"]
+            and teacher["weekly_limit"] >= periods
+        ]
+
+        if not candidates:
+            errors.append(
+                f"No qualified teacher can take {class_name} - {subject}."
+            )
+            continue
+
+        valid_allocations.append({
+            "id": allocation.get("id"),
+            "class_name": class_name,
+            "subject_name": subject,
+            "periods_per_week": periods,
+            "current_teacher_id": current_teacher_id,
+            "candidates": candidates
+        })
+
+    if errors:
+        return {
+            "success": False,
+            "errors": errors,
+            "transfers": [],
+            "teacher_loads": []
+        }
+
+    if not valid_allocations:
+        return {
+            "success": False,
+            "errors": ["No valid subject allocations were found."],
+            "transfers": [],
+            "teacher_loads": []
+        }
+
+    # -----------------------------------------------------
+    # 4. CREATE GLOBAL OPTIMISATION MODEL
+    # -----------------------------------------------------
+    model = cp_model.CpModel()
+
+    assignment_vars = {}
+    teacher_load_vars = defaultdict(list)
+
+    for i, allocation in enumerate(valid_allocations):
+
+        for teacher_id in allocation["candidates"]:
+
+            variable = model.NewBoolVar(
+                f"allocation_{i}_teacher_{teacher_id}"
+            )
+
+            assignment_vars[(i, teacher_id)] = variable
+
+            teacher_load_vars[teacher_id].append(
+                variable * allocation["periods_per_week"]
+            )
+
+        # Every allocation must have exactly one teacher.
+        model.Add(
+            sum(
+                assignment_vars[(i, teacher_id)]
+                for teacher_id in allocation["candidates"]
+            ) == 1
+        )
+
+    # -----------------------------------------------------
+    # 5. ENFORCE WEEKLY TEACHER LIMITS
+    # -----------------------------------------------------
+    for teacher_id, teacher in teacher_by_id.items():
+
+        load_variables = teacher_load_vars[teacher_id]
+
+        if load_variables:
+            model.Add(
+                sum(load_variables) <= teacher["weekly_limit"]
+            )
+
+    # -----------------------------------------------------
+    # 6. MINIMISE CHANGES AND PREFER CLASS TEACHERS
+    # -----------------------------------------------------
+    objective_terms = []
+
+    CHANGE_PENALTY = 1000
+    CLASS_TEACHER_PREFERENCE = 1
+
+    for i, allocation in enumerate(valid_allocations):
+
+        current_id = allocation["current_teacher_id"]
+        class_name = allocation["class_name"].casefold()
+
+        for teacher_id in allocation["candidates"]:
+
+            variable = assignment_vars[(i, teacher_id)]
+
+            # Strongly discourage changing an existing assignment.
+            if teacher_id != current_id:
+                objective_terms.append(
+                    CHANGE_PENALTY * variable
+                )
+
+            # Prefer the designated class teacher for their own class,
+            # where that teacher is qualified.
+            teacher = teacher_by_id[teacher_id]
+
+            if (
+                teacher["assigned_class"]
+                and teacher["assigned_class"] == class_name
+            ):
+                objective_terms.append(
+                    -CLASS_TEACHER_PREFERENCE * variable
+                )
+
+    model.Minimize(sum(objective_terms))
+
+    # -----------------------------------------------------
+    # 7. SOLVE
+    # -----------------------------------------------------
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = max_seconds
+    solver.parameters.num_search_workers = 8
+
+    status = solver.Solve(model)
+
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+
+        return {
+            "success": False,
+            "errors": [
+                "No feasible redistribution was found. "
+                "The subject qualifications and weekly limits "
+                "may make the current allocation impossible."
+            ],
+            "transfers": [],
+            "teacher_loads": []
+        }
+
+    # -----------------------------------------------------
+    # 8. BUILD PROPOSED TRANSFERS
+    # -----------------------------------------------------
+    transfers = []
+    final_loads = defaultdict(int)
+
+    for i, allocation in enumerate(valid_allocations):
+
+        selected_teacher_id = None
+
+        for teacher_id in allocation["candidates"]:
+
+            if solver.Value(
+                assignment_vars[(i, teacher_id)]
+            ):
+                selected_teacher_id = teacher_id
+                break
+
+        if selected_teacher_id is None:
+            errors.append(
+                f"Could not determine teacher for "
+                f"{allocation['class_name']} - "
+                f"{allocation['subject_name']}."
+            )
+            continue
+
+        final_loads[selected_teacher_id] += (
+            allocation["periods_per_week"]
+        )
+
+        if selected_teacher_id != allocation["current_teacher_id"]:
+
+            old_teacher = teacher_by_id[
+                allocation["current_teacher_id"]
+            ]
+
+            new_teacher = teacher_by_id[selected_teacher_id]
+
+            transfers.append({
+                "allocation_id": allocation["id"],
+                "class_name": allocation["class_name"],
+                "subject_name": allocation["subject_name"],
+                "periods_per_week": allocation["periods_per_week"],
+                "from_teacher_code": old_teacher["teacher_code"],
+                "from_teacher_name": old_teacher["full_name"],
+                "to_teacher_code": new_teacher["teacher_code"],
+                "to_teacher_name": new_teacher["full_name"],
+                "new_teacher_id": selected_teacher_id
+            })
+
+    if errors:
+        return {
+            "success": False,
+            "errors": errors,
+            "transfers": [],
+            "teacher_loads": []
+        }
+
+    # -----------------------------------------------------
+    # 9. BUILD FINAL WORKLOAD REPORT
+    # -----------------------------------------------------
+    load_report = []
+
+    for teacher_id, teacher in teacher_by_id.items():
+
+        final_load = final_loads[teacher_id]
+
+        load_report.append({
+            "teacher_code": teacher["teacher_code"],
+            "full_name": teacher["full_name"],
+            "current_periods": sum(
+                allocation["periods_per_week"]
+                for allocation in valid_allocations
+                if allocation["current_teacher_id"] == teacher_id
+            ),
+            "proposed_periods": final_load,
+            "weekly_limit": teacher["weekly_limit"],
+            "remaining_capacity": (
+                teacher["weekly_limit"] - final_load
+            )
+        })
+
+    load_report.sort(
+        key=lambda item: item["proposed_periods"],
+        reverse=True
+    )
+
+    # -----------------------------------------------------
+    # 10. RETURN PREVIEW ONLY - NO DATABASE UPDATES
+    # -----------------------------------------------------
+    return {
+        "success": True,
+        "status": (
+            "Optimal solution found"
+            if status == cp_model.OPTIMAL
+            else "Feasible solution found; optimality not proven"
+        ),
+        "errors": [],
+        "transfers": transfers,
+        "teacher_loads": load_report,
+        "allocations_checked": len(valid_allocations),
+        "total_weekly_periods": sum(
+            item["periods_per_week"]
+            for item in valid_allocations
+        ),
+        "transfers_required": len(transfers)
+    }
+
 
 
 def tt_generate_timetable(max_seconds=300):
@@ -4183,16 +4557,7 @@ def tt_generate_timetable(max_seconds=300):
             "wall_time": round(solver.WallTime(), 2),
         },
     }
-if st.button("Test Workload Balance Preview"):
 
-    result = tt_preview_workload_balance()
-
-    st.write("Preview status:", result["success"])
-    st.write("Errors:", result["errors"])
-    st.write("Allocations checked:", result.get("allocations_checked"))
-    st.write("Total weekly periods:", result.get("total_weekly_periods"))
-
-    st.dataframe(result.get("teacher_loads", []))
 
 
 
