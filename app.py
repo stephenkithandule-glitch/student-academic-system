@@ -3665,6 +3665,47 @@ def tt_solve_workload_balance(max_seconds=30):
         ),
         "transfers_required": len(transfers)
     }
+    
+def tt_apply_workload_balance(transfers):
+
+    if not transfers:
+        return {
+            "success": False,
+            "message": "No transfers were supplied."
+        }
+
+    try:
+        payload = []
+
+        for transfer in transfers:
+
+            payload.append({
+                "allocation_id": transfer["allocation_id"],
+                "from_teacher_id": transfer["from_teacher_id"],
+                "to_teacher_id": transfer["new_teacher_id"],
+                "class_name": transfer["class_name"],
+                "subject_name": transfer["subject_name"],
+                "periods_per_week": transfer["periods_per_week"]
+            })
+
+        response = supabase.rpc(
+            "apply_tt_workload_transfers",
+            {"p_transfers": payload}
+        ).execute()
+
+        return {
+            "success": True,
+            "data": response.data,
+            "message": "Database accepted the workload transfers."
+        }
+
+    except Exception as e:
+
+        return {
+            "success": False,
+            "message": str(e)
+        }
+
 
 
 
