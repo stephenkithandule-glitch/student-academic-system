@@ -3080,6 +3080,218 @@ def tt_count_generated():
         return len(result.data or [])
     except Exception:
         return 0
+        
+def tt_preview_workload_balance():
+
+    import re
+    from collections import defaultdict
+
+    errors = []
+    warnings = []
+
+    # -----------------------------------------------------
+    # 1. LOAD ALL TEACHERS
+    # -----------------------------------------------------
+    try:
+        teacher_response = (
+            supabase.table("tt_teachers")
+            .select("*")
+            .execute()
+        )
+
+        teachers = teacher_response.data or []
+
+    except Exception as e:
+        return {
+            "success": False,
+            "errors": [f"Could not load teachers: {e}"],
+            "warnings": [],
+            "transfers": [],
+            "teacher_loads": []
+        }
+
+    # -----------------------------------------------------
+    # 2. LOAD ALL SUBJECT ALLOCATIONS
+    # -----------------------------------------------------
+    try:
+        allocation_response = (
+            supabase.table("tt_class_teacher")
+            .select("*")
+            .execute()
+        )
+
+        allocations = allocation_response.data or []
+
+    except Exception as e:
+        return {
+            "success": False,
+            "errors": [f"Could not load allocations: {e}"],
+            "warnings": [],
+            "transfers": [],
+            "teacher_loads": []
+        }
+
+    # -----------------------------------------------------
+    # 3. PREPARE TEACHER INFORMATION
+    # -----------------------------------------------------
+    teacher_by_id = {}
+    teacher_loads = defaultdict(int)
+    teacher_assignment_counts = defaultdict(int)
+
+    for teacher in teachers:
+
+        teacher_id = teacher.get("id")
+
+        if teacher_id is None:
+            continue
+
+        raw_subjects = teacher.get("subjects_taught") or ""
+
+        qualified_subjects = {
+            item.strip().casefold()
+            for item in re.split(r"[,;]", str(raw_subjects))
+            if item.strip()
+        }
+
+        try:
+            weekly_limit = int(
+                teacher.get("max_periods_per_week") or 30
+            )
+        except (TypeError, ValueError):
+            weekly_limit = 30
+
+        teacher_by_id[teacher_id] = {
+            "id": teacher_id,
+            "teacher_code": teacher.get("teacher_code") or "",
+            "full_name": teacher.get("full_name") or "",
+            "subjects": qualified_subjects,
+            "weekly_limit": weekly_limit,
+            "assigned_class": (
+                teacher.get("assigned_class") or ""
+            ).strip().casefold()
+        }
+
+    # -----------------------------------------------------
+    # 4. VALIDATE ALLOCATIONS AND CALCULATE CURRENT LOADS
+    # -----------------------------------------------------
+    valid_allocations = []
+
+    for allocation in allocations:
+
+        subject = str(
+            allocation.get("subject_name") or ""
+        ).strip()
+
+        if not subject or subject.casefold() == "free":
+            continue
+
+        class_name = str(
+            allocation.get("class_name") or ""
+        ).strip()
+
+        teacher_id = allocation.get("teacher_id")
+
+        try:
+            periods = int(
+                allocation.get("periods_per_week") or 0
+            )
+        except (TypeError, ValueError):
+            periods = 0
+
+        if not class_name:
+            errors.append(
+                f"Allocation {allocation.get('id')} has no class name."
+            )
+            continue
+
+        if periods <= 0:
+            errors.append(
+                f"{class_name} - {subject} has invalid weekly periods."
+            )
+            continue
+
+        if teacher_id not in teacher_by_id:
+            errors.append(
+                f"{class_name} - {subject} has no valid teacher profile."
+            )
+            continue
+
+        teacher = teacher_by_id[teacher_id]
+
+        if subject.casefold() not in teacher["subjects"]:
+            errors.append(
+                f"{teacher['full_name']} is not qualified for "
+                f"{class_name} - {subject}."
+            )
+            continue
+
+        teacher_loads[teacher_id] += periods
+        teacher_assignment_counts[teacher_id] += 1
+
+        valid_allocations.append({
+            "id": allocation.get("id"),
+            "class_name": class_name,
+            "subject_name": subject,
+            "periods_per_week": periods,
+            "teacher_id": teacher_id
+        })
+
+    # Do not calculate a proposed balance from incomplete data.
+    if errors:
+        return {
+            "success": False,
+            "errors": errors,
+            "warnings": warnings,
+            "transfers": [],
+            "teacher_loads": []
+        }
+
+    # -----------------------------------------------------
+    # 5. PREPARE CURRENT WORKLOAD REPORT
+    # -----------------------------------------------------
+    load_report = []
+
+    for teacher_id, teacher in teacher_by_id.items():
+
+        current_load = teacher_loads[teacher_id]
+
+        load_report.append({
+            "teacher_code": teacher["teacher_code"],
+            "full_name": teacher["full_name"],
+            "current_periods": current_load,
+            "weekly_limit": teacher["weekly_limit"],
+            "excess_periods": max(
+                0,
+                current_load - teacher["weekly_limit"]
+            ),
+            "available_periods": max(
+                0,
+                teacher["weekly_limit"] - current_load
+            ),
+            "allocation_count": teacher_assignment_counts[teacher_id]
+        })
+
+    load_report.sort(
+        key=lambda item: item["current_periods"],
+        reverse=True
+    )
+
+    # -----------------------------------------------------
+    # 6. RETURN INITIAL AUDIT
+    # -----------------------------------------------------
+    return {
+        "success": True,
+        "errors": [],
+        "warnings": warnings,
+        "transfers": [],
+        "teacher_loads": load_report,
+        "allocations_checked": len(valid_allocations),
+        "total_weekly_periods": sum(
+            item["periods_per_week"]
+            for item in valid_allocations
+        )
+    }
+
 
 def tt_generate_timetable(max_seconds=300):
     """
@@ -3971,6 +4183,19 @@ def tt_generate_timetable(max_seconds=300):
             "wall_time": round(solver.WallTime(), 2),
         },
     }
+    if st.button("Test Workload Balance Preview"):
+
+    result = tt_preview_workload_balance()
+
+    st.write("Preview status:", result["success"])
+    st.write("Errors:", result["errors"])
+    st.write("Allocations checked:", result.get("allocations_checked"))
+    st.write("Total weekly periods:", result.get("total_weekly_periods"))
+
+    st.dataframe(result.get("teacher_loads", []))
+
+
+def tt_get_generated(class_name=None, teacher_id=None, room=None):
 
 def tt_get_generated(class_name=None, teacher_id=None, room=None):
     """Read the generated timetable with optional filters."""
