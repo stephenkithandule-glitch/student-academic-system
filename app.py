@@ -4483,12 +4483,22 @@ def tt_generate_timetable(max_seconds=300):
             sum(vars_list) <= room_capacity
         )
 
-            # Constraint 6: No Free Study on Mon P1 or Fri P1 (only if Free Study exists)
-    for c in all_classes:
-        if (c, "Free Study", mon_idx, p1_idx) in x:
-            model.Add(x[(c, "Free Study", mon_idx, p1_idx)] == 0)
-        if (c, "Free Study", fri_idx, p1_idx) in x:
-            model.Add(x[(c, "Free Study", fri_idx, p1_idx)] == 0)
+                # Constraint 6: No Free Study on Monday P1 or Friday P1
+    if p1_idx is not None:
+
+        for c in all_classes:
+
+            if mon_idx is not None:
+                if (c, "Free Study", mon_idx, p1_idx) in x:
+                    model.Add(
+                        x[(c, "Free Study", mon_idx, p1_idx)] == 0
+                    )
+
+            if fri_idx is not None:
+                if (c, "Free Study", fri_idx, p1_idx) in x:
+                    model.Add(
+                        x[(c, "Free Study", fri_idx, p1_idx)] == 0
+                    )
 
     # ---- Solve ----
     solver = cp_model.CpSolver()
@@ -4809,6 +4819,9 @@ def tt_generate_pdf(rows, title, school_name, teacher_map):
     # Get periods + breaks
     periods, breaks = tt_get_periods()
     period_nos = sorted([p["period_no"] for p in periods])
+    mon_idx = days.index("Monday") if "Monday" in days else None
+    fri_idx = days.index("Friday") if "Friday" in days else None
+    p1_idx = period_nos.index(1) if 1 in period_nos else None
     period_time = {p["period_no"]: f"{p.get('start_time','')} – {p.get('end_time','')}".strip(" –") for p in periods}
     break_list = sorted(breaks, key=lambda b: b.get("start_time") or "")
 
