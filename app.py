@@ -1292,7 +1292,7 @@ def process_master_teacher_upload(uploaded_file):
                 "assigned_class": assigned_class
             })
 
-                # -----------------------------------------------------
+        # -----------------------------------------------------
         # 9D. CLASS-TEACHER RESPONSIBILITY SAVED IN tt_teachers
         # -----------------------------------------------------
 
