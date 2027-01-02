@@ -16862,6 +16862,86 @@ elif page == "📅 Timetable":
 
                 for error in balance_result["errors"]:
                     st.write(f"• {error}")
+                    
+        # -----------------------------------------------------
+        # APPLY VERIFIED WORKLOAD TRANSFERS
+        # -----------------------------------------------------
+        saved_preview = st.session_state.get(
+            "tt_balance_preview"
+        )
+
+        if saved_preview and saved_preview.get("success"):
+
+            if st.session_state.get("tt_balance_applied", False):
+
+                st.success(
+                    "Workload redistribution has already been applied."
+                )
+
+            elif saved_preview.get("transfers"):
+
+                st.markdown("### ✅ Apply Workload Redistribution")
+
+                st.warning(
+                    "This will change the teacher assignments "
+                    "for the approved transfers in the database."
+                )
+
+                confirm_balance = st.checkbox(
+                    "I have reviewed the proposed transfers "
+                    "and confirm that I want to apply all of them.",
+                    key="tt_confirm_balance_apply"
+                )
+
+                if st.button(
+                    "Apply All Workload Transfers",
+                    type="primary",
+                    use_container_width=True,
+                    key="tt_apply_balance_btn",
+                    disabled=not confirm_balance
+                ):
+
+                    with st.spinner(
+                        "Validating and applying workload transfers..."
+                    ):
+
+                        apply_result = tt_apply_workload_balance(
+                            saved_preview["transfers"]
+                        )
+
+                    if apply_result["success"]:
+
+                        st.session_state[
+                            "tt_balance_applied"
+                        ] = True
+
+                        st.session_state[
+                            "tt_balance_apply_result"
+                        ] = apply_result
+
+                        st.success(
+                            "Workload redistribution applied successfully."
+                        )
+
+                        st.json(apply_result["data"])
+
+                        st.rerun()
+
+                    else:
+
+                        st.error(
+                            "Workload redistribution was not applied."
+                        )
+
+                        st.write(apply_result["message"])
+
+            else:
+
+                st.info(
+                    "No transfers are required. "
+                    "All current teacher assignments are retained."
+                )
+
 
 
         st.markdown("### 🔄 Generate Timetable")
