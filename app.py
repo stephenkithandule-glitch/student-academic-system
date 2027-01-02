@@ -3693,10 +3693,22 @@ def tt_apply_workload_balance(transfers):
             {"p_transfers": payload}
         ).execute()
 
+        result = response.data
+
+        if isinstance(result, dict) and result.get("success") is True:
+            return {
+                "success": True,
+                "data": result,
+                "message": result.get(
+                    "message",
+                    "Database accepted the workload transfers."
+                )
+            }
+
         return {
-            "success": True,
-            "data": response.data,
-            "message": "Database accepted the workload transfers."
+            "success": False,
+            "data": result,
+            "message": "The database did not confirm successful application."
         }
 
     except Exception as e:
