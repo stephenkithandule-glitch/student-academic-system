@@ -16745,6 +16745,80 @@ elif page == "📅 Timetable":
         st.warning("⚠️ No classes found. Please check the Supabase tt_class_teacher table.")
     else:
         st.success(f"✅ Setup ready: {len(all_classes)} classes, {len(teachers)} teachers, {len(subjects)} subjects.")
+        
+        # -----------------------------------------------------
+        # WORKLOAD BALANCING PREVIEW
+        # -----------------------------------------------------
+        st.markdown("### ⚖️ Teacher Workload Balancer")
+
+        st.caption(
+            "Preview a proposed redistribution of subject allocations "
+            "without changing existing database records."
+        )
+
+        if st.button(
+            "⚖️ Preview Workload Redistribution",
+            use_container_width=True,
+            key="tt_workload_preview_btn"
+        ):
+
+            with st.spinner(
+                "Analysing teacher qualifications and weekly workloads..."
+            ):
+
+                balance_result = tt_solve_workload_balance(
+                    max_seconds=30
+                )
+
+            if balance_result["success"]:
+
+                st.success(balance_result["status"])
+
+                st.write(
+                    "Allocations checked:",
+                    balance_result["allocations_checked"]
+                )
+
+                st.write(
+                    "Total weekly periods:",
+                    balance_result["total_weekly_periods"]
+                )
+
+                st.write(
+                    "Proposed transfers:",
+                    balance_result["transfers_required"]
+                )
+
+                st.markdown("#### Proposed Teacher Workloads")
+
+                st.dataframe(
+                    balance_result["teacher_loads"],
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                st.markdown("#### Proposed Transfers")
+
+                if balance_result["transfers"]:
+
+                    st.dataframe(
+                        balance_result["transfers"],
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                else:
+                    st.info(
+                        "No teacher transfers are required."
+                    )
+
+            else:
+
+                st.error("No valid workload redistribution found.")
+
+                for error in balance_result["errors"]:
+                    st.write(f"• {error}")
+
 
         st.markdown("### 🔄 Generate Timetable")
         st.caption("Click the button below to generate the full weekly timetable. This may take 10–60 seconds.")
