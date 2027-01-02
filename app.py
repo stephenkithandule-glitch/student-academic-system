@@ -4195,7 +4195,7 @@ if st.button("Test Workload Balance Preview"):
     st.dataframe(result.get("teacher_loads", []))
 
 
-def tt_get_generated(class_name=None, teacher_id=None, room=None):
+
 
 def tt_get_generated(class_name=None, teacher_id=None, room=None):
     """Read the generated timetable with optional filters."""
