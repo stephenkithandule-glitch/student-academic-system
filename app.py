@@ -4517,7 +4517,7 @@ def tt_generate_timetable(max_seconds=300):
         }
 
     # ---- Save result ----
-    supabase.table("tt_generated").delete().neq("id", 0).execute()
+    
         # ---- Identify practical lab periods selected by solver ----
 
        
@@ -4597,10 +4597,40 @@ def tt_generate_timetable(max_seconds=300):
                     "teacher_id": tid,
                     "room": room_name,
                 })
-    # Insert in chunks to avoid big requests
-    chunk_size = 500
-    for i in range(0, len(rows_to_insert), chunk_size):
-        supabase.table("tt_generated").insert(rows_to_insert[i:i + chunk_size]).execute()
+        # ---- Validate timetable before replacing existing records ----
+    if not rows_to_insert:
+        return {
+            "success": False,
+            "message": "Generated timetable is empty. Existing timetable was preserved.",
+            "stats": {},
+        }
+
+    expected_slots = sum(d["ppw"] for d in demand)
+
+    if len(rows_to_insert) != expected_slots:
+        return {
+            "success": False,
+            "message": (
+                f"Timetable validation failed: expected {expected_slots} slots "
+                f"but generated {len(rows_to_insert)}. Existing timetable was preserved."
+            ),
+            "stats": {},
+        }
+
+    # ---- Atomically replace the existing timetable ----
+    response = supabase.rpc(
+        "replace_tt_generated",
+        {"p_rows": rows_to_insert}
+    ).execute()
+
+    result = response.data
+
+    if not isinstance(result, dict) or result.get("success") is not True:
+        return {
+            "success": False,
+            "message": "Database did not confirm timetable replacement. Existing timetable was not confirmed as replaced.",
+            "stats": {},
+        }
 
     return {
         "success": True,
