@@ -1021,11 +1021,13 @@ def process_master_teacher_upload(uploaded_file):
         ).data or []
 
     except Exception as e:
-     return {
-        "created": created,
-        "skipped": skipped,
-        "errors": errors
-    }
+        return {
+            "created": created,
+            "errors": errors + [
+                f"Could not load teacher profiles: {e}"
+            ],
+            "warnings": warnings
+        }
 
     profiles_by_code = {}
 
@@ -1059,7 +1061,23 @@ def process_master_teacher_upload(uploaded_file):
 
     users_by_code = {}
 
-for user in existing_users:
+    for user in existing_users:
+
+        code = clean_value(
+            user.get("teacher_code", "")
+        ).upper()
+
+        username = clean_value(
+            user.get("username", "")
+        ).upper()
+
+        # Match existing accounts using their permanent username.
+        if username.startswith("TCH"):
+            users_by_code[username] = user
+
+        # Also recognise accounts using their teacher_code field.
+        if code.startswith("TCH"):
+            users_by_code[code] = user
 
     code = clean_value(
         user.get("teacher_code", "")
@@ -1104,7 +1122,7 @@ for user in existing_users:
         }:
             assigned_class = None
 
-                # -----------------------------------------------------
+                        # -----------------------------------------------------
         # 9A. UPDATE OR CREATE TEACHER PROFILE
         # -----------------------------------------------------
         try:
