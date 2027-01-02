@@ -4482,6 +4482,9 @@ def tt_generate_timetable(max_seconds=300):
         model.Add(
             sum(vars_list) <= room_capacity
         )
+    mon_idx = days.index("Monday") if "Monday" in days else None
+    fri_idx = days.index("Friday") if "Friday" in days else None
+    p1_idx = period_nos.index(1) if 1 in period_nos else None
 
                 # Constraint 6: No Free Study on Monday P1 or Friday P1
     if p1_idx is not None:
