@@ -1043,12 +1043,39 @@ def process_master_teacher_upload(uploaded_file):
     # =========================================================
     # 8. LOAD EXISTING USER ACCOUNTS
     # =========================================================
-    try:
-        existing_users = (
-            supabase.table("users")
-            .select("*")
-            .execute()
-        ).data or []
+        try:
+        existing_users = []
+
+        page_size = 1000
+        start = 0
+
+        while True:
+
+            response = (
+                supabase.table("users")
+                .select("*")
+                .eq("role", "teacher")
+                .range(start, start + page_size - 1)
+                .execute()
+            )
+
+            batch = response.data or []
+
+            existing_users.extend(batch)
+
+            if len(batch) < page_size:
+                break
+
+            start += page_size
+
+    except Exception as e:
+        return {
+            "created": created,
+            "errors": errors + [
+                f"Could not load user accounts: {e}"
+            ],
+            "warnings": warnings
+        }
 
     except Exception as e:
         return {
