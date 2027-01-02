@@ -16769,6 +16769,8 @@ elif page == "📅 Timetable":
                 balance_result = tt_solve_workload_balance(
                     max_seconds=30
                 )
+            if balance_result["success"]:
+                st.session_state["tt_balance_preview"] = balance_result
 
             if balance_result["success"]:
 
