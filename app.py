@@ -3597,6 +3597,7 @@ def tt_solve_workload_balance(max_seconds=30):
 
             transfers.append({
                 "allocation_id": allocation["id"],
+                "from_teacher_id": allocation["current_teacher_id"],
                 "class_name": allocation["class_name"],
                 "subject_name": allocation["subject_name"],
                 "periods_per_week": allocation["periods_per_week"],
