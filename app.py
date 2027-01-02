@@ -1043,7 +1043,7 @@ def process_master_teacher_upload(uploaded_file):
     # =========================================================
     # 8. LOAD EXISTING USER ACCOUNTS
     # =========================================================
-        try:
+    try:
         existing_users = []
 
         page_size = 1000
