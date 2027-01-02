@@ -1059,21 +1059,23 @@ def process_master_teacher_upload(uploaded_file):
 
     users_by_code = {}
 
-    for user in existing_users:
+for user in existing_users:
 
-        code = clean_value(
-            user.get("teacher_code", "")
-        ).upper()
+    code = clean_value(
+        user.get("teacher_code", "")
+    ).upper()
 
-        username = clean_value(
-            user.get("username", "")
-        ).upper()
+    username = clean_value(
+        user.get("username", "")
+    ).upper()
 
-        if code:
-            users_by_code[code] = user
+    # Match existing accounts using their permanent username.
+    if username.startswith("TCH"):
+        users_by_code[username] = user
 
-        elif username.startswith("TCH") and user.get("role") == "teacher":
-            users_by_code[username] = user
+    # Also recognise accounts using their teacher_code field.
+    if code.startswith("TCH"):
+        users_by_code[code] = user
 
     # =========================================================
     # 9. SYNCHRONISE TEACHER PROFILES AND ACCOUNTS
