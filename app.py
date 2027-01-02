@@ -4183,9 +4183,9 @@ def tt_generate_timetable(max_seconds=300):
             "wall_time": round(solver.WallTime(), 2),
         },
     }
-    if st.button("Test Workload Balance Preview"):
+if st.button("Test Workload Balance Preview"):
 
-result = tt_preview_workload_balance()
+    result = tt_preview_workload_balance()
 
     st.write("Preview status:", result["success"])
     st.write("Errors:", result["errors"])
