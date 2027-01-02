@@ -1421,6 +1421,146 @@ def process_master_teacher_upload(uploaded_file):
         "errors": errors,
         "warnings": warnings
     }
+    
+def preview_master_teacher_upload(uploaded_file):
+
+    try:
+        df = pd.read_excel(uploaded_file)
+        uploaded_file.seek(0)
+
+    except Exception as e:
+        return {
+            "errors": [f"Could not read Excel file: {e}"],
+            "new_classes": [],
+            "retained_classes": [],
+            "removed_classes": []
+        }
+
+    uploaded_classes = []
+    current_section = "TEACHERS"
+
+    # ---------------------------------------------------------
+    # READ CLASSES FROM THE UPLOADED MASTER SHEET
+    # ---------------------------------------------------------
+    for _, row in df.iterrows():
+
+        value = row.get("Teacher ID", "")
+
+        if pd.isna(value):
+            value = ""
+
+        value = str(value).strip()
+
+        marker = value.upper()
+
+        if marker == "TEACHERS:":
+            current_section = "TEACHERS"
+            continue
+
+        if marker == "CLASSES:":
+            current_section = "CLASSES"
+            continue
+
+        if marker in {"SUBJECTS:", "ROOMS:"}:
+            current_section = marker.replace(":", "")
+            continue
+
+        if current_section == "CLASSES" and value:
+
+            if marker not in {
+                "CLASS",
+                "CLASS NAME",
+                "CLASSES"
+            }:
+                uploaded_classes.append(value)
+
+    # ---------------------------------------------------------
+    # VALIDATE CLASS LIST
+    # ---------------------------------------------------------
+    if not uploaded_classes:
+        return {
+            "errors": ["No classes found in the CLASSES section."],
+            "new_classes": [],
+            "retained_classes": [],
+            "removed_classes": []
+        }
+
+    normalised_classes = [
+        name.strip().lower()
+        for name in uploaded_classes
+    ]
+
+    if len(normalised_classes) != len(set(normalised_classes)):
+        return {
+            "errors": ["Duplicate class names found in the upload."],
+            "new_classes": [],
+            "retained_classes": [],
+            "removed_classes": []
+        }
+
+    # ---------------------------------------------------------
+    # LOAD CURRENT TIMETABLE CLASSES
+    # ---------------------------------------------------------
+    try:
+
+        result = (
+            supabase.table("tt_class_teacher")
+            .select("class_name")
+            .execute()
+        )
+
+        existing_classes = sorted({
+            str(row.get("class_name", "")).strip()
+            for row in (result.data or [])
+            if row.get("class_name")
+        })
+
+    except Exception as e:
+        return {
+            "errors": [f"Could not load existing timetable classes: {e}"],
+            "new_classes": [],
+            "retained_classes": [],
+            "removed_classes": []
+        }
+
+    # ---------------------------------------------------------
+    # COMPARE UPLOADED CLASSES WITH EXISTING CLASSES
+    # ---------------------------------------------------------
+    uploaded_lookup = {
+        name.lower(): name
+        for name in uploaded_classes
+    }
+
+    existing_lookup = {
+        name.lower(): name
+        for name in existing_classes
+    }
+
+    new_classes = [
+        name
+        for key, name in uploaded_lookup.items()
+        if key not in existing_lookup
+    ]
+
+    retained_classes = [
+        existing_lookup[key]
+        for key in uploaded_lookup
+        if key in existing_lookup
+    ]
+
+    removed_classes = [
+        name
+        for key, name in existing_lookup.items()
+        if key not in uploaded_lookup
+    ]
+
+    return {
+        "errors": [],
+        "new_classes": sorted(new_classes),
+        "retained_classes": sorted(retained_classes),
+        "removed_classes": sorted(removed_classes)
+    }
+
 
 def process_master_student_upload(df):
     created = []
