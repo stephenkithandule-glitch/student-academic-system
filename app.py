@@ -18967,23 +18967,138 @@ For **every term**, the app expects 3 types of columns:
                 uploaded_teachers = st.file_uploader("Choose Master Setup Excel", type=["xlsx"], key="teacher_upload")
                 if uploaded_teachers:
                     st.success("File loaded. Click below to process.")
-                    if st.button("Process Master Upload", type="primary"):
-                        with st.spinner("Creating classes, accounts, subjects, and auto-distributing..."):
-                            result = process_master_teacher_upload(uploaded_teachers)
-                            
-                            if result["created"]:
-                                st.success(f"✅ Successfully created {len(result['created'])} accounts!")
-                                excel_data = pd.DataFrame(     result["created"] ).to_csv(     index=False ).encode("utf-8-sig")
-                                st.download_button(
-                                    label="📥 Download Passwords (Excel)",
-                                    data=excel_data,
-                                    file_name="Teacher_Passwords.xlsx",
-                                    mime="application/vnd.ms-excel"
+                    
+                if st.button(
+                    "Preview Master Upload",
+                    type="primary",
+                    key="preview_master_upload"
+                ):
+
+                    uploaded_teachers.seek(0)
+
+                    preview = preview_master_teacher_upload(
+                        uploaded_teachers
+                    )
+
+                    st.session_state.master_teacher_preview = preview
+
+                    st.session_state.master_teacher_preview_signature = (
+                        uploaded_teachers.name,
+                        len(uploaded_teachers.getvalue())
+                    )
+
+                # -------------------------------------------------
+                # DISPLAY CLASS RECONCILIATION PREVIEW
+                # -------------------------------------------------
+                preview = st.session_state.get(
+                    "master_teacher_preview"
+                )
+
+                if preview:
+
+                    current_signature = (
+                        uploaded_teachers.name,
+                        len(uploaded_teachers.getvalue())
+                    )
+
+                    if (
+                        current_signature
+                        != st.session_state.get(
+                            "master_teacher_preview_signature"
+                        )
+                    ):
+                        st.warning(
+                            "The uploaded file has changed. "
+                            "Please preview it again."
+                        )
+
+                    elif preview["errors"]:
+
+                        for err in preview["errors"]:
+                            st.error(err)
+
+                    else:
+
+                        st.markdown("### Timetable Class Changes")
+
+                        st.write(
+                            f"New classes: "
+                            f"{len(preview['new_classes'])}"
+                        )
+
+                        st.write(
+                            f"Retained classes: "
+                            f"{len(preview['retained_classes'])}"
+                        )
+
+                        st.write(
+                            f"Removed classes: "
+                            f"{len(preview['removed_classes'])}"
+                        )
+
+                        if preview["new_classes"]:
+                            st.markdown("**New classes**")
+                            st.write(preview["new_classes"])
+
+                        if preview["retained_classes"]:
+                            st.markdown("**Retained classes**")
+                            st.write(preview["retained_classes"])
+
+                        if preview["removed_classes"]:
+                            st.markdown("**Classes to be removed from timetable setup**")
+                            st.warning(preview["removed_classes"])
+
+                        st.info(
+                            "No database changes have been made by this preview."
+                        )
+
+                        if st.button(
+                            "Confirm and Process Master Upload",
+                            type="primary",
+                            key="confirm_master_upload"
+                        ):
+
+                            uploaded_teachers.seek(0)
+
+                            with st.spinner(
+                                "Processing timetable master upload..."
+                            ):
+
+                                result = process_master_teacher_upload(
+                                    uploaded_teachers
                                 )
+
+                            if result["created"]:
+                                st.success(
+                                    f"Successfully created "
+                                    f"{len(result['created'])} accounts!"
+                                )
+
+                                excel_data = pd.DataFrame(
+                                    result["created"]
+                                ).to_csv(
+                                    index=False
+                                ).encode("utf-8-sig")
+
+                                st.download_button(
+                                    label="Download Teacher Passwords",
+                                    data=excel_data,
+                                    file_name="Teacher_Passwords.csv",
+                                    mime="text/csv"
+                                )
+
                             if result["errors"]:
                                 st.error("Some rows failed to upload:")
                                 for err in result["errors"]:
                                     st.write(err)
+
+                            if result.get("warnings"):
+                                st.warning("Upload warnings:")
+                                for warning in result["warnings"]:
+                                    st.write(warning)
+
+                            st.session_state.master_teacher_preview = None
+
 
             # --- TEMPLATE 2: STUDENTS & PARENTS ---
             with col2:
