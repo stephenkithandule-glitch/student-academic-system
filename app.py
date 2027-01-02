@@ -16983,23 +16983,7 @@ elif page == "📅 Timetable":
                     "No transfers are required. "
                     "All current teacher assignments are retained."
                 )
-                        # TEMPORARY DATABASE RPC TEST
-        st.markdown("### Database Connection Test")
-
-        if st.button(
-            "Test Timetable Database Function",
-            key="tt_rpc_test_btn"
-        ):
-            try:
-                test_response = supabase.rpc(
-                    "replace_tt_generated",
-                    {"p_rows": []}
-                ).execute()
-
-                st.write("RPC response:", test_response.data)
-
-            except Exception as e:
-                st.error(f"RPC test result: {e}")
+                        
 
 
 
