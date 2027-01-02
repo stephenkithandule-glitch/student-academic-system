@@ -1163,7 +1163,12 @@ def process_master_teacher_upload(uploaded_file):
                 # Preserve configured daily and weekly limits.
                 supabase.table("tt_teachers").update({
                     "full_name": full_name,
-                    "subjects_taught": subjects_raw
+                    "subjects_taught": subjects_raw,
+                    "assigned_class": (
+                        assigned_class
+                        if role_raw == "class_teacher"
+                        else None
+                    )
                 }).eq("id", teacher_tt_id).execute()
 
             else:
@@ -1172,6 +1177,11 @@ def process_master_teacher_upload(uploaded_file):
                     "teacher_code": teacher_code,
                     "full_name": full_name,
                     "subjects_taught": subjects_raw,
+                    "assigned_class": (
+                        assigned_class
+                        if role_raw == "class_teacher"
+                        else None
+                    ),
                     "max_periods_per_day": 6,
                     "max_periods_per_week": 30
                 }).execute()
