@@ -1292,17 +1292,9 @@ def process_master_teacher_upload(uploaded_file):
                 "assigned_class": assigned_class
             })
 
+                # -----------------------------------------------------
+        # 9D. CLASS-TEACHER RESPONSIBILITY SAVED IN tt_teachers
         # -----------------------------------------------------
-        # 9D. REPORT CLASS-TEACHER DATA THAT NEEDS A SCHEMA FIELD
-        # -----------------------------------------------------
-        if role_raw == "class_teacher" and assigned_class:
-
-            warnings.append(
-                f"{full_name} ({teacher_code}) is marked as class teacher "
-                f"for {assigned_class}. Your current database does not have "
-                f"a dedicated class-teacher responsibility column. "
-                f"This designation is not yet permanently stored."
-            )
 
     # =========================================================
     # 10. SMART DISTRIBUTOR
